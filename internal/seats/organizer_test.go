@@ -43,6 +43,34 @@ func TestUnauthorizedAndCrossTenantAccess(t *testing.T) {
 	reject(t, owner.request("GET", managementPath(ownPath), ""), 404)
 }
 
+func TestStaleOrganizerPageAfterAccountChange(t *testing.T) {
+	_, b := setup(t)
+	displayed := decode[session](t, b.request("GET", "/api/session", ""), 200).Username
+	link := issueInvitation(t, b, "Second account")
+	next := newCredentials("organizer")
+	checkSignIn(t, b.redeem(link, next), 201, session{next.Username, "organizer"})
+	path := b.create(t)
+
+	// The cookie changed in another window, but this page still shows the owner.
+	handler := b.handler
+	b.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("X-Seats-Organizer", displayed)
+		handler.ServeHTTP(w, r)
+	})
+	reject(t, b.request("GET", "/api/organizer/events", ""), 403)
+	reject(t, b.request("POST", "/api/events", `{"title":"Stale draft","startsAt":"2099-01-01T00:00:00Z","capacity":1}`), 403)
+	reject(t, b.request("DELETE", "/api/session", ""), 403)
+
+	// Reloading under the new account must still work, with only its original event.
+	displayed = next.Username
+	events := decode[organizerEvents](t, b.request("GET", "/api/organizer/events", ""), 200).Events
+	if len(events) != 1 || "/api/events/"+events[0].ID != path {
+		t.Fatal("a stale page created an event under the new account")
+	}
+	anonymous := &browser{handler: b.handler}
+	reject(t, anonymous.request("GET", "/api/organizer/events", ""), 401)
+}
+
 func TestSessionRevocationInvalidatesExistingAndFutureAccess(t *testing.T) {
 	_, owner := setup(t)
 	link := issueInvitation(t, owner, "Revocable")

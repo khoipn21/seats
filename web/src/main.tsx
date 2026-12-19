@@ -4,8 +4,8 @@ import '@fontsource-variable/geist/wght.css'
 import './style.css'
 import './organizer.css'
 import chair from './chair.svg'
-import { api, errorMessage } from './api'
-import { Access, SignOut, type Session } from './Access'
+import { api, bindOrganizer, errorMessage } from './api'
+import { Access, accountChanges, SignOut, type Session } from './Access'
 import { CopyLink } from './CopyLink'
 import { CreateEvent } from './CreateEvent'
 import { EventPage } from './EventPage'
@@ -96,10 +96,12 @@ function App() {
         if (signal.aborted) return
         // Don't carry a private page or a draft across accounts in different tabs.
         if (!guest && previous !== undefined && previous?.username !== session?.username) {
+          setSession(undefined)
           location.replace(previous ? '/organizer' : path)
           return
         }
         if (!guest && !session && path !== '/organizer') history.replaceState(null, '', '/organizer')
+        if (!guest && session) bindOrganizer(session.username)
         previous = session
         setSession(session)
         setError('')
@@ -108,9 +110,19 @@ function App() {
       }
     }
     const resume = () => { if (!document.hidden) void identify() }
+    const accountChanged = () => {
+      // Hide private data until the server confirms who now owns the cookie.
+      if (!guest && previous) setSession(undefined)
+      void identify()
+    }
+    accountChanges?.addEventListener('message', accountChanged)
     void identify()
     document.addEventListener('visibilitychange', resume)
-    return () => { request?.abort(); document.removeEventListener('visibilitychange', resume) }
+    return () => {
+      request?.abort()
+      accountChanges?.removeEventListener('message', accountChanged)
+      document.removeEventListener('visibilitychange', resume)
+    }
   }, [])
 
   return (

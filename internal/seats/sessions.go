@@ -85,6 +85,8 @@ func (s *server) currentOrganizer(r *http.Request) (organizer, error) {
 	return actor, err
 }
 
+const organizerHeader = "X-Seats-Organizer"
+
 func (s *server) requireOrganizer(w http.ResponseWriter, r *http.Request) (organizer, bool) {
 	actor, err := s.currentOrganizer(r)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -93,6 +95,12 @@ func (s *server) requireOrganizer(w http.ResponseWriter, r *http.Request) (organ
 	}
 	if err != nil {
 		storeError(w, err)
+		return organizer{}, false
+	}
+	// The cookie authenticates the request. The page can only narrow it to
+	// the account it displayed before another window changed that cookie.
+	if expected := r.Header.Values(organizerHeader); expected != nil && (len(expected) != 1 || expected[0] != actor.Username) {
+		problem(w, http.StatusForbidden, "The signed-in account changed. Reload the page.")
 		return organizer{}, false
 	}
 	return actor, true
@@ -133,6 +141,11 @@ func (s *server) viewer(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *server) signOut(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Values(organizerHeader) != nil {
+		if _, ok := s.requireOrganizer(w, r); !ok {
+			return
+		}
+	}
 	if hash := s.sessionHash(r); hash != nil {
 		var id int64
 		err := s.db.QueryRow(r.Context(), `DELETE FROM organizer_sessions

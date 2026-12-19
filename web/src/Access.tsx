@@ -3,6 +3,13 @@ import { api, errorMessage, json, RequestError } from './api'
 
 export type Session = { username: string; role: 'owner' | 'organizer' }
 
+export const accountChanges = typeof BroadcastChannel === 'function' ? new BroadcastChannel('seats:account') : undefined
+
+function accountChanged(destination: string) {
+  accountChanges?.postMessage('changed')
+  location.replace(destination)
+}
+
 // Only use this on authenticated requests, never on a failed password attempt.
 export function privateError(err: unknown) {
   if (err instanceof RequestError && (err.status === 401 || err.status === 403)) {
@@ -22,7 +29,7 @@ export function SignOut({ username }: { username: string }) {
     setError('')
     try {
       await api<void>('/api/session', { method: 'DELETE' })
-      location.replace('/organizer')
+      accountChanged('/organizer')
     } catch (err) {
       setError(privateError(err))
       setPending(false)
@@ -65,7 +72,7 @@ export function Access({ token, returnTo = '/organizer' }: { token?: string; ret
     try {
       if (redeem) await api<Session>('/api/invitations/redeem', json('POST', { token, username, password }))
       else await api<Session>('/api/session', json('POST', { username, password }))
-      location.replace(returnTo)
+      accountChanged(returnTo)
     } catch (err) {
       setError(errorMessage(err))
       setPending(false)

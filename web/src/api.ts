@@ -47,15 +47,35 @@ export function json(method: string, body: object): RequestInit {
   return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
 }
 
+// Keep the original page identity even while a replacement page is loading.
+let pageOrganizer: string | undefined
+
+export function bindOrganizer(username: string) {
+  pageOrganizer ??= username
+}
+
+function organizerRequest(path: string, method = 'GET') {
+  if (path === '/api/session') return method !== 'POST'
+  if (path === '/api/events') return method === 'POST'
+  if (path.startsWith('/api/invitations/')) return method === 'DELETE'
+  return path === '/api/invitations' || path.startsWith('/api/organizer/events')
+}
+
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
   // A stalled read must not hold up later invalidations indefinitely.
   const timeout = AbortSignal.timeout(12_000)
   const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout
+  const init: RequestInit = { cache: 'no-store', ...options, signal }
+  if (organizerRequest(path, options.method)) {
+    if (!pageOrganizer) throw new RequestError('Sign in to continue.', 401)
+    init.headers = new Headers(options.headers)
+    init.headers.set('X-Seats-Organizer', pageOrganizer)
+  }
   let response: Response | undefined
   let data: unknown
   const failed = 'Seats couldn’t complete that request. Please try again.'
   try {
-    response = await fetch(path, { cache: 'no-store', ...options, signal })
+    response = await fetch(path, init)
     if (response.status === 204) return undefined as T
     data = await response.json()
   } catch {
