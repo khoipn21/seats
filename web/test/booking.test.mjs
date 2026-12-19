@@ -151,3 +151,22 @@ test('authenticated creation, guest profiles, live roster, promotion, draft pres
   await draftWaitlist.getByText('Riley', { exact: true }).waitFor()
   assert.equal(draftNavigations, 0, 'reconnect should reconcile in place without a page reload')
 })
+
+test('a fast guest clock cannot leave signup open after the server cutoff', async t => {
+  requireFixture()
+  const browser = await chromium.launch({ channel: 'chrome' })
+  t.after(() => browser.close())
+  const host = await browser.newContext()
+  await signIn(await host.newPage())
+  const guest = await browser.newPage()
+  await guest.clock.setFixedTime(new Date(Date.now() + 60_000))
+  const response = await host.request.post(`${baseURL}/api/events`, {
+    data: { title: 'Short rehearsal', startsAt: new Date(Date.now() + 4000).toISOString(), capacity: 1 },
+  })
+  assert.equal(response.status(), 201)
+  const { id } = await response.json()
+  await guest.goto(`${baseURL}/e/${id}`)
+  await button(guest, 'Reserve a seat').waitFor({ timeout: 3500 })
+  await guest.getByText('The event has started.', { exact: false }).waitFor({ timeout: 7000 })
+  assert.equal(await button(guest, 'Reserve a seat').count(), 0)
+})
