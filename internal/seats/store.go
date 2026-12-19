@@ -2,7 +2,6 @@ package seats
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	_ "embed"
 	"errors"
@@ -15,11 +14,21 @@ import (
 //go:embed migrations/001_initial.sql
 var bootstrap string
 
+//go:embed migrations/002_organizers.sql
+var organizerSchema string
+
+//go:embed migrations/003_event_controls.sql
+var eventSchema string
+
 // Migrate initializes the schema and demo together, safely across repeated starts.
 func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 	return writeTx(ctx, db, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, bootstrap)
-		return err
+		for _, migration := range [...]string{bootstrap, organizerSchema, eventSchema} {
+			if _, err := tx.Exec(ctx, migration); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
@@ -32,6 +41,8 @@ var (
 	errRegistration = errors.New("Registration not found for this browser. Refresh the event to see the current list.")
 	errStart        = errors.New("Choose a start time in the future.")
 	errClosed       = errors.New("This event has started. Registration and cancellation are closed.")
+	errPaused       = errors.New("Signups are paused for this event.")
+	errCanceled     = errors.New("This event has been canceled.")
 	errDuplicate    = errors.New("That email is already registered for this event.")
 )
 
@@ -41,6 +52,9 @@ type event struct {
 	StartsAt  time.Time `json:"startsAt"`
 	Capacity  int       `json:"capacity"`
 	SeatsLeft int       `json:"seatsLeft"`
+	Status    string    `json:"status"`
+	Revision  int64     `json:"revision"`
+	Version   int64     `json:"version"`
 	Closed    bool      `json:"closed"`
 	Attendees []guest   `json:"attendees"`
 	Waitlist  []guest   `json:"waitlist"`
@@ -58,35 +72,19 @@ type signup struct {
 	Position       int    `json:"position,omitempty"`
 }
 
-func createEvent(ctx context.Context, db *pgxpool.Pool, title string, start time.Time, capacity int) (event, error) {
-	e := event{
-		ID: rand.Text(), Title: title, StartsAt: start.UTC().Truncate(time.Microsecond),
-		Capacity: capacity, SeatsLeft: capacity, Attendees: []guest{}, Waitlist: []guest{},
-	}
-	err := writeTx(ctx, db, func(tx pgx.Tx) error {
-		tag, err := tx.Exec(ctx, `
-			INSERT INTO events (id, title, starts_at, capacity)
-			SELECT $1, $2, $3::timestamptz, $4 WHERE $3 > clock_timestamp()`,
-			e.ID, e.Title, e.StartsAt, e.Capacity)
-		if err == nil && tag.RowsAffected() == 0 {
-			return errStart
-		}
-		return err
-	})
-	return e, err
-}
-
 type queryer interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
 }
 
 // A single statement gives GET a consistent snapshot. Foreign IDs never leave SQL.
-func readEvent(ctx context.Context, db queryer, id string, owner []byte) (event, error) {
+func readEvent(ctx context.Context, db queryer, id string, owner []byte, organizerID *int64) (event, error) {
 	rows, err := db.Query(ctx, `
-		SELECT e.title, e.starts_at, e.capacity, e.starts_at <= statement_timestamp(),
+		SELECT e.title, e.starts_at, e.capacity, e.status, e.revision, e.version,
+		       e.starts_at <= statement_timestamp() OR e.status = 'canceled',
 		       COALESCE(r.name, ''), CASE WHEN r.owner_hash = $2 THEN r.id::text ELSE '' END
 		FROM events e LEFT JOIN registrations r ON r.event_id = e.id
-		WHERE e.id = $1 ORDER BY r.id`, id, owner)
+		WHERE e.id = $1 AND ($3::bigint IS NULL OR e.organizer_id = $3)
+		ORDER BY r.id`, id, owner, organizerID)
 	if err != nil {
 		return event{}, err
 	}
@@ -95,7 +93,8 @@ func readEvent(ctx context.Context, db queryer, id string, owner []byte) (event,
 	roster := []guest{}
 	for rows.Next() {
 		var g guest
-		if err := rows.Scan(&e.Title, &e.StartsAt, &e.Capacity, &e.Closed, &g.Name, &g.RegistrationID); err != nil {
+		if err := rows.Scan(&e.Title, &e.StartsAt, &e.Capacity, &e.Status, &e.Revision, &e.Version,
+			&e.Closed, &g.Name, &g.RegistrationID); err != nil {
 			return event{}, err
 		}
 		if g.Name != "" { // An empty event produces one LEFT JOIN row with no guest.
@@ -115,39 +114,79 @@ func readEvent(ctx context.Context, db queryer, id string, owner []byte) (event,
 	return e, nil
 }
 
-func changeRegistration(ctx context.Context, db *pgxpool.Pool, id string, owner []byte, change func(pgx.Tx) error) (event, error) {
+type lockedEvent struct {
+	organizerID int64
+	status      string
+	version     int64
+	eventDetails
+}
+
+// Every roster and settings write takes this lock before deciding who can
+// change what. Check the clock in a fresh statement after any lock wait.
+func lockEvent(ctx context.Context, tx pgx.Tx, id string, organizerID *int64) (lockedEvent, error) {
+	var current lockedEvent
+	err := tx.QueryRow(ctx, `
+		SELECT COALESCE(organizer_id, 0), status, version, title, starts_at, capacity
+		FROM events WHERE id = $1 AND ($2::bigint IS NULL OR organizer_id = $2)
+		FOR UPDATE`, id, organizerID).Scan(
+		&current.organizerID, &current.status, &current.version, &current.title, &current.start, &current.capacity)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return lockedEvent{}, errEvent
+	}
+	if err != nil {
+		return lockedEvent{}, err
+	}
+	if organizerID != nil {
+		if err := lockOrganizer(ctx, tx, *organizerID); err != nil {
+			return lockedEvent{}, err
+		}
+	}
+	if current.status == "canceled" {
+		return lockedEvent{}, errCanceled
+	}
+	var now time.Time
+	if err := tx.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+		return lockedEvent{}, err
+	}
+	if !current.start.After(now) {
+		return lockedEvent{}, errClosed
+	}
+	return current, nil
+}
+
+func (s *server) changeRegistration(ctx context.Context, id string, owner []byte, change func(pgx.Tx, string) error) (event, error) {
 	var e event
-	err := writeTx(ctx, db, func(tx pgx.Tx) error {
-		// Serialize this event before allocating an ID. The next READ COMMITTED
-		// statement sees the previous writer's commit and the time after waiting.
-		if _, err := tx.Exec(ctx, `SELECT 1 FROM events WHERE id = $1 FOR UPDATE`, id); err != nil {
-			return err
-		}
-		var closed bool
-		err := tx.QueryRow(ctx, `SELECT starts_at <= clock_timestamp() FROM events WHERE id = $1`, id).Scan(&closed)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return errEvent
-		}
+	var organizerID int64
+	err := writeTx(ctx, s.db, func(tx pgx.Tx) error {
+		current, err := lockEvent(ctx, tx, id, nil)
 		if err != nil {
 			return err
 		}
-		if closed {
-			return errClosed
-		}
-		if err := change(tx); err != nil {
+		organizerID = current.organizerID
+		if err := change(tx, current.status); err != nil {
 			return err
 		}
-		e, err = readEvent(ctx, tx, id, owner)
+		if _, err := tx.Exec(ctx, `UPDATE events SET revision = revision + 1 WHERE id = $1`, id); err != nil {
+			return err
+		}
+		e, err = readEvent(ctx, tx, id, owner, nil)
 		return err
 	})
-	return e, err
+	if err != nil {
+		return event{}, err
+	}
+	s.updates.eventChanged(id, organizerID)
+	return e, nil
 }
 
-func register(ctx context.Context, db *pgxpool.Pool, id string, owner []byte, name, email string) (signup, error) {
+func (s *server) register(ctx context.Context, id string, owner []byte, name, email string) (signup, error) {
 	// Scope duplicate detection to one event. This digest is not proof of ownership.
 	emailHash := sha256.Sum256([]byte(id + "\x00" + email))
 	var registrationID string
-	e, err := changeRegistration(ctx, db, id, owner, func(tx pgx.Tx) error {
+	e, err := s.changeRegistration(ctx, id, owner, func(tx pgx.Tx, status string) error {
+		if status == "paused" {
+			return errPaused
+		}
 		err := tx.QueryRow(ctx, `
 			INSERT INTO registrations (event_id, name, email_hash, owner_hash)
 			VALUES ($1, $2, $3, $4)
@@ -169,8 +208,8 @@ func register(ctx context.Context, db *pgxpool.Pool, id string, owner []byte, na
 	return result, nil
 }
 
-func withdraw(ctx context.Context, db *pgxpool.Pool, id string, owner []byte, registrationID int64) (event, error) {
-	return changeRegistration(ctx, db, id, owner, func(tx pgx.Tx) error {
+func (s *server) withdraw(ctx context.Context, id string, owner []byte, registrationID int64) (event, error) {
+	return s.changeRegistration(ctx, id, owner, func(tx pgx.Tx, _ string) error {
 		tag, err := tx.Exec(ctx, `
 			DELETE FROM registrations WHERE event_id = $1 AND id = $2 AND owner_hash = $3`,
 			id, registrationID, owner)
