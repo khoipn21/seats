@@ -46,7 +46,7 @@ func concurrentHandler(t *testing.T, db *pgxpool.Pool) http.Handler {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	return seats.NewHandler(pool, false, "test")
+	return seats.NewHandler(pool, false, "test", seats.LocalThumbnails(pool))
 }
 
 func TestConcurrentLastSeat(t *testing.T) {
@@ -206,16 +206,19 @@ type browser struct {
 }
 
 func (b *browser) request(method, path, body string) *http.Response {
+	if body == "" {
+		return b.send(method, path, "", nil)
+	}
+	return b.send(method, path, "application/json", strings.NewReader(body))
+}
+
+func (b *browser) send(method, path, contentType string, body io.Reader) *http.Response {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	var payload io.Reader
-	if body != "" {
-		payload = strings.NewReader(body)
-	}
-	r := httptest.NewRequestWithContext(ctx, method, path, payload)
+	r := httptest.NewRequestWithContext(ctx, method, path, body)
 	r.Header.Set("Sec-Fetch-Site", "same-origin")
-	if body != "" {
-		r.Header.Set("Content-Type", "application/json")
+	if contentType != "" {
+		r.Header.Set("Content-Type", contentType)
 	}
 	if b.cookie != nil {
 		r.AddCookie(b.cookie)
@@ -270,6 +273,8 @@ type guest map[string]string
 
 type event struct {
 	ID, Title           string
+	Thumbnail           string
+	Description         *json.RawMessage
 	StartsAt            time.Time
 	Capacity, SeatsLeft int
 	Closed              bool

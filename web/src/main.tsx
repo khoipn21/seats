@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/geist/wght.css'
 import './style.css'
@@ -6,7 +6,7 @@ import './organizer.css'
 import chair from './chair.svg'
 import { api, bindOrganizer, errorMessage } from './api'
 import { Access, accountChanges, SignOut, type Session } from './Access'
-import { CopyLink } from './CopyLink'
+import { Poster } from './EventContent'
 import { CreateEvent } from './CreateEvent'
 import { EventPage } from './EventPage'
 import { MyEvents, ManageEvent } from './OrganizerEvents'
@@ -39,18 +39,6 @@ function Header({ session }: { session?: Session | null }) {
         <a href="/e/demo">View demo<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13" /></svg></a>
       )}
     </header>
-  )
-}
-
-function Poster({ children }: { children: ReactNode }) {
-  return (
-    <main>
-      <div className="poster">
-        <img className="print" src="/chairs.webp" alt="" />
-        {guest && <CopyLink path={path} />}
-      </div>
-      <div className="page">{children}</div>
-    </main>
   )
 }
 
@@ -128,7 +116,7 @@ function App() {
   return (
     <>
       <Header session={session} />
-      {guest ? <Poster><EventPage /></Poster> : <Organizer session={session} error={error} />}
+      {guest ? <EventPage /> : <Organizer session={session} error={error} />}
     </>
   )
 }

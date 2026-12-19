@@ -22,11 +22,16 @@ type server struct {
 	secure     bool
 	limiter    authLimiter
 	updates    updateHub
+	images     ThumbnailStore
+	processing chan struct{}
 }
 
 // NewHandler serves the API and the compiled frontend from the same origin.
-func NewHandler(db *pgxpool.Pool, secureCookies bool, revision string) http.Handler {
-	s := &server{db: db, cookieName: "seats", secure: secureCookies}
+func NewHandler(db *pgxpool.Pool, secureCookies bool, revision string, images ThumbnailStore) http.Handler {
+	s := &server{
+		db: db, cookieName: "seats", secure: secureCookies,
+		images: images, processing: make(chan struct{}, 2),
+	}
 	if secureCookies {
 		s.cookieName = "__Host-seats"
 	}
@@ -46,8 +51,6 @@ func NewHandler(db *pgxpool.Pool, secureCookies bool, revision string) http.Hand
 	s.accountRoutes(mux)
 	mux.HandleFunc("GET /api/organizer/events", s.dashboard)
 	mux.HandleFunc("GET /api/organizer/events/{id}", eventRoute(s.managedEvent))
-	mux.HandleFunc("PATCH /api/organizer/events/{id}", eventRoute(s.edit))
-	mux.HandleFunc("POST /api/events", s.create)
 	mux.HandleFunc("GET /api/events/{id}", eventRoute(s.show))
 	mux.HandleFunc("POST /api/events/{id}/registrations", eventRoute(s.join))
 	mux.HandleFunc("DELETE /api/events/{id}/registrations/{registrationId}", eventRoute(s.cancel))
@@ -87,6 +90,9 @@ func NewHandler(db *pgxpool.Pool, secureCookies bool, revision string) http.Hand
 
 	// Streams bound their initial queries and each flush, not their lifetime.
 	routes := http.NewServeMux()
+	routes.HandleFunc("POST /api/events", eventWrite(s, s.create))
+	routes.HandleFunc("PATCH /api/organizer/events/{id}", eventRoute(eventWrite(s, s.edit)))
+	routes.HandleFunc("GET /api/events/{id}/thumbnail/{key}", eventRoute(s.thumbnail))
 	routes.HandleFunc("GET /api/events/{id}/stream", eventRoute(s.eventStream))
 	routes.HandleFunc("GET /api/organizer/stream", s.organizerStream)
 	routes.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
@@ -99,7 +105,7 @@ func NewHandler(db *pgxpool.Pool, secureCookies bool, revision string) http.Hand
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Cache-Control", "private, no-store")
-		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
@@ -214,7 +220,7 @@ func (s *server) cancel(w http.ResponseWriter, r *http.Request) {
 
 func storeError(w http.ResponseWriter, err error) {
 	switch err {
-	case errStart:
+	case errStart, errInvalidThumbnail:
 		problem(w, http.StatusBadRequest, err.Error())
 	case errEvent, errRegistration:
 		problem(w, http.StatusNotFound, err.Error())
@@ -222,6 +228,8 @@ func storeError(w http.ResponseWriter, err error) {
 		problem(w, http.StatusUnauthorized, err.Error())
 	case errDuplicate, errClosed, errPaused, errCanceled, errStaleVersion, errTransition, errCapacity:
 		problem(w, http.StatusConflict, err.Error())
+	case errThumbnailUnavailable:
+		problem(w, http.StatusServiceUnavailable, err.Error())
 	default:
 		log.Printf("database operation failed (%T)", err)
 		problem(w, http.StatusServiceUnavailable, "Could not reach the event. Refresh and try again.")

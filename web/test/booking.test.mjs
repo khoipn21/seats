@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 
 const baseURL = 'http://127.0.0.1:8080'
@@ -196,4 +197,69 @@ test('a fast guest clock cannot leave signup open after the server cutoff', asyn
   await button(guest, 'Reserve a seat').waitFor({ timeout: 3500 })
   await guest.getByText('The event has started.', { exact: false }).waitFor({ timeout: 7000 })
   assert.equal(await button(guest, 'Reserve a seat').count(), 0)
+})
+
+test('rich event content, thumbnail removal, live updates and guest draft preservation', async t => {
+  requireFixture()
+  const browser = await chromium.launch({ channel: 'chrome' })
+  t.after(() => browser.close())
+
+  const ownerContext = await browser.newContext()
+  const owner = await ownerContext.newPage()
+  await signIn(owner)
+  await owner.getByRole('link', { name: 'New event', exact: true }).click()
+
+  const title = `Rich rehearsal ${Date.now()}`
+  const date = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10)
+  await owner.getByLabel('Event title', { exact: true }).fill(title)
+  await owner.getByLabel('Date', { exact: true }).fill(date)
+  await owner.getByLabel('Start time', { exact: true }).fill('12:00')
+  await owner.getByLabel('Capacity', { exact: true }).fill('2')
+
+  const description = owner.getByRole('textbox', { name: 'Description', exact: true })
+  await description.fill('Bring water and arrive early.')
+  await description.press('Control+A')
+  await button(owner, 'Bold').click()
+  await button(owner, 'Italic').click()
+  await button(owner, 'Underline').click()
+  await button(owner, 'Bulleted list').click()
+  await button(owner, 'Numbered list').click()
+  await owner.getByLabel('Event thumbnail', { exact: true }).setInputFiles(
+    fileURLToPath(new URL('../public/chairs.webp', import.meta.url)),
+  )
+  await button(owner, 'Create event').click()
+  await owner.getByRole('heading', { name: title, exact: true }).waitFor()
+
+  const viewEvent = owner.getByRole('link', { name: 'View event', exact: true })
+  const eventURL = new URL(await viewEvent.getAttribute('href'), baseURL).href
+  const guestContext = await browser.newContext()
+  const guest = await openGuest(guestContext, eventURL)
+  await text(guest, 'Bring water and arrive early.').waitFor()
+  const thumbnail = guest.locator('img[src*="/thumbnail/"]')
+  await thumbnail.waitFor()
+  const rendered = guest.getByRole('region', { name: 'Event description' })
+  await rendered.locator('ol li strong').filter({ hasText: 'Bring water and arrive early.' }).waitFor()
+  await thumbnail.evaluate(image => image.decode())
+  assert.ok(await thumbnail.evaluate(image => image.naturalWidth > 0), 'thumbnail should load pixels')
+
+  const draftName = guest.getByLabel('Name', { exact: true })
+  const draftEmail = guest.getByLabel('Email', { exact: true })
+  await draftName.fill('Draft guest')
+  await draftEmail.fill('draft@example.test')
+
+  await button(owner, 'Edit details').click()
+  const editedDescription = owner.getByRole('textbox', { name: 'Description', exact: true })
+  await editedDescription.fill('Updated rehearsal details.')
+  await button(owner, 'Remove thumbnail').click()
+  await button(owner, 'Save changes').click()
+  await text(owner, 'Changes saved.').waitFor()
+
+  await text(guest, 'Updated rehearsal details.').waitFor()
+  await thumbnail.waitFor({ state: 'detached' })
+  assert.equal(await draftName.inputValue(), 'Draft guest')
+  assert.equal(await draftEmail.inputValue(), 'draft@example.test')
+
+  await guest.reload()
+  await text(guest, 'Updated rehearsal details.').waitFor()
+  assert.equal(await guest.locator('img[src*="/thumbnail/"]').count(), 0)
 })

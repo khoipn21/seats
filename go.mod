@@ -3,8 +3,10 @@ module github.com/khoipn21/seats
 go 1.26.0
 
 require (
+	github.com/disintegration/imaging v1.6.2
 	github.com/jackc/pgx/v5 v5.13.0
 	golang.org/x/crypto v0.62.0
+	golang.org/x/image v0.49.0
 )
 
 require (

@@ -15,6 +15,7 @@ RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -o /app/seats ./cmd/seats
 
 FROM scratch
 WORKDIR /app
+COPY --from=server /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=server /app/seats ./seats
 COPY --from=web /web/dist/ ./web/dist/
 USER 65532:65532

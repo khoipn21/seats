@@ -10,6 +10,7 @@ import (
 type eventSummary struct {
 	ID        string    `json:"id"`
 	Title     string    `json:"title"`
+	Thumbnail string    `json:"thumbnail"`
 	StartsAt  time.Time `json:"startsAt"`
 	Capacity  int       `json:"capacity"`
 	Confirmed int       `json:"confirmed"`
@@ -24,7 +25,7 @@ func (s *server) dashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, err := s.db.Query(r.Context(), `
-		SELECT e.id, e.title, e.starts_at, e.capacity, e.status,
+		SELECT e.id, e.title, e.thumbnail, e.starts_at, e.capacity, e.status,
 		       e.starts_at <= statement_timestamp() OR e.status = 'canceled' AS closed,
 		       count(r.id)
 		FROM events e LEFT JOIN registrations r ON r.event_id = e.id
@@ -39,7 +40,7 @@ func (s *server) dashboard(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var e eventSummary
 		var total int
-		if err := rows.Scan(&e.ID, &e.Title, &e.StartsAt, &e.Capacity, &e.Status, &e.Closed, &total); err != nil {
+		if err := rows.Scan(&e.ID, &e.Title, &e.Thumbnail, &e.StartsAt, &e.Capacity, &e.Status, &e.Closed, &total); err != nil {
 			storeError(w, err)
 			return
 		}
@@ -70,9 +71,10 @@ func (s *server) managedEvent(w http.ResponseWriter, r *http.Request) {
 }
 
 type eventInput struct {
-	Title    string `json:"title"`
-	StartsAt string `json:"startsAt"`
-	Capacity int    `json:"capacity"`
+	Title       string          `json:"title"`
+	StartsAt    string          `json:"startsAt"`
+	Capacity    int             `json:"capacity"`
+	Description json.RawMessage `json:"description"`
 }
 
 func (input eventInput) validate(w http.ResponseWriter) (eventDetails, bool) {
@@ -90,20 +92,26 @@ func (input eventInput) validate(w http.ResponseWriter) (eventDetails, bool) {
 		problem(w, http.StatusBadRequest, "Enter a whole number of seats between 1 and 1000.")
 		return eventDetails{}, false
 	}
-	return eventDetails{title: title, start: start.UTC().Truncate(time.Microsecond), capacity: input.Capacity}, true
+	description, err := normalizeDescription(input.Description)
+	if err != nil {
+		problem(w, http.StatusBadRequest, err.Error())
+		return eventDetails{}, false
+	}
+	return eventDetails{
+		title: title, start: start.UTC().Truncate(time.Microsecond), capacity: input.Capacity,
+		description: description,
+	}, true
 }
 
-func (s *server) create(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireOrganizer(w, r)
-	if !ok {
-		return
-	}
-	var input eventInput
-	if !readJSON(w, r, &input) {
-		return
-	}
+func (s *server) create(w http.ResponseWriter, r *http.Request, user organizer, input eventInput, photo []byte) {
 	details, ok := input.validate(w)
 	if !ok {
+		return
+	}
+	var err error
+	details.thumbnail, err = s.prepareThumbnail(r.Context(), "", user.ID, 0, details.start, photo)
+	if err != nil {
+		storeError(w, err)
 		return
 	}
 	e, err := s.createEvent(r.Context(), user.ID, details)
@@ -114,39 +122,50 @@ func (s *server) create(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, e)
 }
 
-func (s *server) edit(w http.ResponseWriter, r *http.Request) {
-	user, ok := s.requireOrganizer(w, r)
-	if !ok {
-		return
-	}
+func (s *server) edit(w http.ResponseWriter, r *http.Request, user organizer, fields map[string]json.RawMessage, photo []byte) {
 	// Require exactly one form of edit, including rejecting extra null fields.
-	var fields map[string]json.RawMessage
-	if !readJSON(w, r, &fields) {
-		return
-	}
 	var edit eventEdit
 	if json.Unmarshal(fields["version"], &edit.version) != nil || edit.version < 1 {
 		problem(w, http.StatusBadRequest, "Include the event version.")
 		return
 	}
-	var input eventInput
-	switch {
-	case len(fields) == 2 && json.Unmarshal(fields["status"], &edit.status) == nil:
-		if edit.status != "open" && edit.status != "paused" && edit.status != "canceled" {
+	id := r.PathValue("id")
+	if status, present := fields["status"]; present {
+		if len(fields) != 2 || photo != nil || json.Unmarshal(status, &edit.status) != nil ||
+			(edit.status != "open" && edit.status != "paused" && edit.status != "canceled") {
 			problem(w, http.StatusBadRequest, "Choose a valid event status.")
 			return
 		}
-	case len(fields) == 4 && json.Unmarshal(fields["title"], &input.Title) == nil &&
-		json.Unmarshal(fields["startsAt"], &input.StartsAt) == nil && json.Unmarshal(fields["capacity"], &input.Capacity) == nil:
+	} else {
+		var input eventInput
+		input.Description, edit.setDescription = fields["description"]
+		delete(fields, "description")
+		if remove, present := fields["removeThumbnail"]; present {
+			if string(remove) == "null" || json.Unmarshal(remove, &edit.removeThumbnail) != nil ||
+				(edit.removeThumbnail && photo != nil) {
+				problem(w, http.StatusBadRequest, "Choose whether to remove or replace the thumbnail.")
+				return
+			}
+			delete(fields, "removeThumbnail")
+		}
+		if len(fields) != 4 || json.Unmarshal(fields["title"], &input.Title) != nil ||
+			json.Unmarshal(fields["startsAt"], &input.StartsAt) != nil || json.Unmarshal(fields["capacity"], &input.Capacity) != nil {
+			problem(w, http.StatusBadRequest, "Send either a status or a title, start time and capacity.")
+			return
+		}
+		var ok bool
 		edit.details, ok = input.validate(w)
 		if !ok {
 			return
 		}
-	default:
-		problem(w, http.StatusBadRequest, "Send either a status or a title, start time and capacity.")
-		return
+		var err error
+		edit.details.thumbnail, err = s.prepareThumbnail(r.Context(), id, user.ID, edit.version, edit.details.start, photo)
+		if err != nil {
+			storeError(w, err)
+			return
+		}
 	}
-	e, err := s.editEvent(r.Context(), r.PathValue("id"), user.ID, edit)
+	e, err := s.editEvent(r.Context(), id, user.ID, edit)
 	if err != nil {
 		storeError(w, err)
 		return

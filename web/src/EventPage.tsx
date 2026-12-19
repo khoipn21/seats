@@ -3,6 +3,7 @@ import { errorMessage, getEvent, register, RequestError, withdraw, type SeatEven
 import { useLive } from './live'
 import { LiveStatus } from './LiveStatus'
 import { Roster } from './Roster'
+import { EventDescription, Poster } from './EventContent'
 
 const day = new Intl.DateTimeFormat('en-US', { dateStyle: 'full' })
 const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZoneName: 'short' })
@@ -66,24 +67,24 @@ export function EventPage() {
   }, snapshot?.event.closed ? undefined : snapshot?.event.startsAt)
 
   if (!id || unavailable) return (
-    <>
+    <Poster share>
       <title>Event unavailable · Seats</title>
       <h1>Event unavailable</h1>
       <div className="content">
         <p role="alert">{unavailable || 'Check the event link.'}</p>
         <a href={location.pathname}>Try again</a>
       </div>
-    </>
+    </Poster>
   )
   if (!snapshot) return (
-    <>
+    <Poster share>
       <title>Seats</title>
       <h1>Loading event…</h1>
       <div className="content">
         <LiveStatus state={live} />
         {live === 'reconnecting' && <p className="note">We couldn’t reach Seats. We’ll keep trying.</p>}
       </div>
-    </>
+    </Poster>
   )
 
   const { event, owned } = snapshot
@@ -133,7 +134,7 @@ export function EventPage() {
   }
 
   return (
-    <>
+    <Poster share event={event}>
       <title>{`${event.title} · Seats`}</title>
       <h1 dir="auto">{event.title}</h1>
       <div className="content">
@@ -155,6 +156,7 @@ export function EventPage() {
         {canceled ? <p className="note">This event won’t take place. The lists below show who had signed up.</p>
           : event.closed ? <p className="note">The event has started. Signups and cancellations are closed.</p>
           : paused && <p className="note">Existing guests can still cancel. This page will update if signups reopen.</p>}
+        <EventDescription value={event.description} />
         <div aria-live="polite">
           {!canceled && notice && <p className="notice">{notice}</p>}
           {!canceled && owned.length > 0 && (
@@ -225,6 +227,6 @@ export function EventPage() {
           <Roster guests={event.waitlist} waiting />
         </div>
       </div>
-    </>
+    </Poster>
   )
 }

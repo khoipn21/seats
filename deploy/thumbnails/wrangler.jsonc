@@ -1,0 +1,10 @@
+{
+  "name": "seats-thumbnails",
+  "main": "worker.js",
+  "compatibility_date": "2026-04-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "r2_buckets": [
+    { "binding": "THUMBNAILS", "bucket_name": "seats-thumbnails" }
+  ]
+}

@@ -9,6 +9,9 @@
 *.pem
 *.key
 *.local
+.dev.vars
+.dev.vars.*
+.wrangler/
 
 # Build and test outputs
 /bin/

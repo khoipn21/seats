@@ -1,8 +1,10 @@
 package seats
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -17,15 +19,19 @@ var (
 )
 
 type eventDetails struct {
-	title    string
-	start    time.Time
-	capacity int
+	title       string
+	start       time.Time
+	capacity    int
+	description json.RawMessage
+	thumbnail   string
 }
 
 type eventEdit struct {
-	version int64
-	status  string
-	details eventDetails
+	version         int64
+	status          string
+	details         eventDetails
+	setDescription  bool
+	removeThumbnail bool
 }
 
 // A revoke either wins before this check or waits until the write commits.
@@ -37,26 +43,77 @@ func lockOrganizer(ctx context.Context, tx pgx.Tx, id int64) error {
 	return err
 }
 
+// Preflight expensive uploads without holding locks. The write transaction
+// rechecks ownership, version and the database clock after staging.
+func (s *server) prepareThumbnail(ctx context.Context, id string, organizerID, version int64, start time.Time, photo []byte) (string, error) {
+	if photo == nil {
+		return "", nil
+	}
+	var now time.Time
+	if version == 0 { // Creating an event.
+		if err := s.db.QueryRow(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
+			return "", err
+		}
+	} else {
+		var currentVersion int64
+		var status string
+		var currentStart time.Time
+		err := s.db.QueryRow(ctx, `
+			SELECT version, status, starts_at, clock_timestamp()
+			FROM events WHERE id = $1 AND organizer_id = $2`, id, organizerID).
+			Scan(&currentVersion, &status, &currentStart, &now)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", errEvent
+		}
+		if err != nil {
+			return "", err
+		}
+		if status == "canceled" {
+			return "", errCanceled
+		}
+		if !currentStart.After(now) {
+			return "", errClosed
+		}
+		if currentVersion != version {
+			return "", errStaleVersion
+		}
+	}
+	if !start.After(now) {
+		return "", errStart
+	}
+	return s.stageThumbnail(ctx, photo)
+}
+
 func (s *server) createEvent(ctx context.Context, organizerID int64, details eventDetails) (event, error) {
 	e := event{
 		ID: rand.Text(), Title: details.title, StartsAt: details.start, Capacity: details.capacity,
+		Description: details.description, Thumbnail: details.thumbnail,
 		SeatsLeft: details.capacity, Attendees: []guest{}, Waitlist: []guest{},
 	}
 	err := writeTx(ctx, s.db, func(tx pgx.Tx) error {
 		if err := lockOrganizer(ctx, tx, organizerID); err != nil {
 			return err
 		}
+		if e.Thumbnail != "" {
+			if err := changeThumbnail(ctx, tx, "", e.Thumbnail); err != nil {
+				return err
+			}
+		}
 		err := tx.QueryRow(ctx, `
-			INSERT INTO events (id, title, starts_at, capacity, organizer_id)
-			SELECT $1, $2, $3::timestamptz, $4, $5 WHERE $3 > clock_timestamp()
+			INSERT INTO events (id, title, starts_at, capacity, organizer_id, description, thumbnail)
+			SELECT $1, $2, $3::timestamptz, $4, $5, $6, $7 WHERE $3 > clock_timestamp()
 			RETURNING status, revision, version`,
-			e.ID, e.Title, e.StartsAt, e.Capacity, organizerID).Scan(&e.Status, &e.Revision, &e.Version)
+			e.ID, e.Title, e.StartsAt, e.Capacity, organizerID, e.Description, e.Thumbnail).
+			Scan(&e.Status, &e.Revision, &e.Version)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errStart
 		}
 		return err
 	})
 	if err != nil {
+		if details.thumbnail != "" {
+			s.discardThumbnail(details.thumbnail)
+		}
 		return event{}, err
 	}
 	s.updates.eventChanged(e.ID, organizerID)
@@ -65,6 +122,7 @@ func (s *server) createEvent(ctx context.Context, organizerID int64, details eve
 
 func (s *server) editEvent(ctx context.Context, id string, organizerID int64, edit eventEdit) (event, error) {
 	var e event
+	var previousThumbnail string
 	err := writeTx(ctx, s.db, func(tx pgx.Tx) error {
 		current, err := lockEvent(ctx, tx, id, &organizerID)
 		if err != nil {
@@ -80,9 +138,24 @@ func (s *server) editEvent(ctx context.Context, id string, organizerID int64, ed
 			_, err = tx.Exec(ctx, `
 				UPDATE events SET status = $2, revision = revision + 1, version = version + 1
 				WHERE id = $1`, id, edit.status)
-		} else if edit.details.title != current.title || edit.details.capacity != current.capacity ||
-			!edit.details.start.Equal(current.start) {
-			err = updateDetails(ctx, tx, id, current.capacity, edit.details)
+		} else {
+			next := edit.details
+			if !edit.setDescription {
+				next.description = current.description
+			}
+			if next.thumbnail == "" && !edit.removeThumbnail {
+				next.thumbnail = current.thumbnail
+			}
+			if next.thumbnail != current.thumbnail {
+				if err := changeThumbnail(ctx, tx, current.thumbnail, next.thumbnail); err != nil {
+					return err
+				}
+				previousThumbnail = current.thumbnail
+			}
+			if next.title != current.title || next.capacity != current.capacity || !next.start.Equal(current.start) ||
+				next.thumbnail != current.thumbnail || !bytes.Equal(next.description, current.description) {
+				err = updateDetails(ctx, tx, id, current.capacity, next)
+			}
 		}
 		if err != nil {
 			return err
@@ -91,10 +164,16 @@ func (s *server) editEvent(ctx context.Context, id string, organizerID int64, ed
 		return err
 	})
 	if err != nil {
+		if edit.details.thumbnail != "" {
+			s.discardThumbnail(edit.details.thumbnail)
+		}
 		return event{}, err
 	}
 	if e.Version != edit.version {
 		s.updates.eventChanged(id, organizerID)
+	}
+	if previousThumbnail != "" {
+		s.discardThumbnail(previousThumbnail)
 	}
 	return e, nil
 }
@@ -115,9 +194,10 @@ func updateDetails(ctx context.Context, tx pgx.Tx, id string, capacity int, next
 		}
 	}
 	tag, err := tx.Exec(ctx, `
-		UPDATE events SET title = $2, starts_at = $3, capacity = $4,
+		UPDATE events SET title = $2, starts_at = $3, capacity = $4, description = $5, thumbnail = $6,
 		       revision = revision + 1, version = version + 1
-		WHERE id = $1 AND $3::timestamptz > clock_timestamp()`, id, next.title, next.start, next.capacity)
+		WHERE id = $1 AND $3::timestamptz > clock_timestamp()`,
+		id, next.title, next.start, next.capacity, next.description, next.thumbnail)
 	if err == nil && tag.RowsAffected() == 0 {
 		return errStart
 	}

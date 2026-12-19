@@ -218,7 +218,7 @@ func TestLegacyEventRemainsPublicAndGuestManageable(t *testing.T) {
 		t.Fatal(err)
 	}
 	const path = "/api/events/legacy"
-	visitor := &browser{handler: seats.NewHandler(db, false, "test")}
+	visitor := &browser{handler: seats.NewHandler(db, false, "test", seats.LocalThumbnails(db))}
 	get(t, visitor, path)
 	ada := decode[signup](t, visitor.join(path, "Ada"), 201).check(t, "Ada", 0)
 
@@ -243,6 +243,7 @@ type invitation struct{ ID, Token, ExpiresAt string }
 type organizerEvents struct {
 	Events []struct {
 		ID, Title, StartsAt, Status  string
+		Thumbnail                    string
 		Capacity, Confirmed, Waiting int
 		Closed                       bool
 	}
@@ -258,7 +259,7 @@ func bootstrapOwner(t *testing.T, db *pgxpool.Pool) *browser {
 	if err := seats.CreateOwner(t.Context(), db, c.Username, c.Password); err != nil {
 		t.Fatal(err)
 	}
-	owner := &browser{handler: seats.NewHandler(db, false, "test")}
+	owner := &browser{handler: seats.NewHandler(db, false, "test", seats.LocalThumbnails(db))}
 	checkSignIn(t, owner.login(c), 200, session{c.Username, "owner"})
 	return owner
 }
