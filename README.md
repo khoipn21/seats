@@ -1,6 +1,6 @@
 # Seats
 
-Create an event, share one link, and let guests reserve a seat or join the waitlist. No accounts required.
+Organizers share a signup link. Guests reserve a seat or join a numbered waitlist without an account. When someone cancels, the next guest sees their promotion on the open page.
 
 [Open the shared demo](https://seats.khoipn.com/e/demo) or run this from the repository root with Docker Compose:
 
@@ -8,30 +8,50 @@ Create an event, share one link, and let guests reserve a seat or join the waitl
 docker compose up --build -d --wait
 ```
 
-Open [localhost:8080](http://localhost:8080) and choose **View demo**. On first start, give the app a moment to initialize its database. A fresh database starts with five guests and one open seat. The sample is seeded only once; if it's full or past its start time, create a fresh event. Stop with `docker compose down` to keep your data.
+Open [localhost:8080](http://localhost:8080). Allow a moment for the first database setup. A fresh installation has five guests and one open seat. The demo is seeded only once; a restart keeps changes. Stop with `docker compose down` to keep your data.
 
-## Try the last seat
+## Watch the last seat change hands
 
-1. In browser A, create a future event with capacity **1**. Reserve the seat, then choose **Copy link**.
-2. Open the link in browser B (a separate profile works too). Use a different email to join. You should see **Waitlist #1**.
-3. In A, choose **Cancel reservation** and confirm. Refresh B: it now says **Seat confirmed**. Rejoin in A to see the queue start again.
+1. Open the same event in two different browser profiles. Try the shared demo with fictional details, or create a local event with capacity **1** for a repeatable run.
+2. Reserve the last seat in A. In B, watch **Reserve a seat** change to **Join waitlist**. Join with a different email and look for **Waitlist #1**.
+3. Cancel in A. Leave B open: its status changes to **Seat confirmed** without a reload. An organizer watching the roster sees the change too.
 
 Two ordinary tabs share an HttpOnly cookie. **Sign up another guest** lets one browser manage several registrations, but anyone using that profile can cancel any of them. Clearing the cookie loses that access, and another device can't recover it by entering the email.
+
+## Host an event
+
+On the shared site, use a private invitation from the site owner. There’s no public organizer signup or default password. For a **local** installation, create its single site owner once from Bash. Choose a password of 12–72 bytes; this reads it without showing it or putting it in shell history.
+
+```bash
+read -rsp 'Local owner password: ' password; echo
+printf '%s\n' "$password" | docker compose exec -T app /app/seats create-owner studio
+unset password
+```
+
+Sign in as `studio` at [Organizer sign in](http://localhost:8080/organizer). The command won’t overwrite an owner. It assigns the seeded demo only; existing unowned events stay available by their original links.
+
+- **My events → New event** creates an event you control. **Copy link** shares the guest page, never the management URL.
+- Open an event to edit details, pause or reopen signups, or cancel the event permanently. Pausing still allows withdrawals and promotion. Cancellation keeps a read-only roster.
+- **Invitations** is for the site owner. Create and copy a one-use link, then share it privately. It expires in seven days. Revoking access disables a pending link or signs the organizer out and prevents future sign-in. Each organizer, including the site owner, manages only their own events.
 
 ## Rules and tradeoffs
 
 - Anyone with the link can see display names on both lists. Use fictional details on the shared demo. Email addresses never appear on the roster.
 - One active signup per trimmed, lowercased email per event. Seats stores an event-specific digest instead of the address. It detects duplicates but doesn't verify identity. Someone with the database could still check guesses against a digest.
-- Capacity is fixed at 1–1,000. The organizer enters local time; PostgreSQL stores an instant and guests see it in their own time zone. The server closes signup and cancellation at the start.
+- Capacity is 1–1,000. An increase promotes guests in order. A decrease can’t displace anyone confirmed. Times are entered and shown locally, stored as instants, and enforced by the server. At the start, signups, withdrawals and organizer changes close.
 - The [Go service](internal/seats/store.go) locks the event row before assigning a place. Database acceptance order, not click time, determines who gets the last seat. The first guests up to capacity are confirmed; everyone else waits in order. Canceling a confirmed seat promotes the first person waiting. Leaving the waitlist only renumbers the queue. Rejoining puts you last.
 
-One ordered roster avoids keeping two lists in sync or running a promotion job. The trade-off is that writes to a popular event wait their turn and each response includes the full roster. That's reasonable for small events. Go serves the [React and TypeScript client](web/src/main.tsx) and the API on one origin, so only the app and PostgreSQL need to run.
+### Why live updates, not a booking queue?
 
-There are no live updates or emails. Refresh to see other guests' changes. Before wider use, the next priorities would be abuse limits and a verified way to recover a booking. Email notifications would require a new decision about retaining contact details.
+A promotion is easy to miss if the next guest has to refresh. The [server-sent events stream](internal/seats/stream.go) sends a change signal **after commit**, not a shared copy of someone’s roster. Each open view fetches its own authorized data. The [client](web/src/live.ts) combines changes during an outstanding read and resynchronizes on reconnect. A roster revision prevents late reads from undoing a newer result. A separate settings version protects an organizer’s draft without rejecting an edit just because a guest joined.
+
+One ordered roster avoids two lists or a promotion worker drifting out of sync. A broker would add another wait before a guest learns the result. The trade-off is that writes for a popular event serialize, and returning the full roster costs more as it grows. This app targets small events on one Go instance, serving the React client and API alongside PostgreSQL. Multiple instances would need shared change notifications, not a different source of truth for seats.
+
+There are no email notifications, guest account recovery or public account registration. Before wider use, prioritize abuse controls for public requests and a verified recovery path. Sending email would require revisiting what contact data to retain.
 
 ## Checks
 
-The [integration tests](internal/seats/integration_test.go) race two real PostgreSQL connections for one seat. They check both signup responses as well as the final roster: a correct headcount alone wouldn't catch two people being told they were confirmed. They also check promotion, duplicate emails, stale cancellations after rejoining, ownership and the start cutoff.
+The [PostgreSQL integration tests](internal/seats/integration_test.go) check what competing guests are told, not just the final headcount: a correct count alone wouldn’t catch two confirmations. They also cover ownership, invitations, cancellation retries, FIFO order, capacity, and competing organizer and guest changes.
 
 With Go 1.26, export `TEST_DATABASE_URL` pointing to your own scratch PostgreSQL database with permission to `CREATE SCHEMA`. The tests skip if it's unset.
 
@@ -39,10 +59,13 @@ With Go 1.26, export `TEST_DATABASE_URL` pointing to your own scratch PostgreSQL
 go test -race ./...
 ```
 
-For the [browser test](web/test/booking.test.mjs), keep the local app running and use Node 22.22+ and Chrome. Two guests see the same available seat before either submits. The second guest must see their actual waitlist position, then be able to cancel after promotion.
+The [Chrome test](web/test/booking.test.mjs) exercises an actual stale submission, live promotion, draft preservation and reconnect. Use a local test installation with Chrome, Node 22.22+ and a local organizer. It creates a test event. For the `studio` account above, run from the repository root in Bash:
 
-```sh
-npm --prefix web ci && npm --prefix web test
+```bash
+npm --prefix web ci
+read -rsp 'Local organizer password: ' password; echo
+SEATS_E2E_USERNAME=studio SEATS_E2E_PASSWORD="$password" npm --prefix web test
+unset password
 ```
 
 ## Deployment
@@ -55,8 +78,8 @@ The [CI workflow](.github/workflows/ci.yml) checks pull requests and pushes to `
 
 ## Time and AI-assisted review
 
-About an hour total, including roughly ten minutes of earlier research and the AI-assisted build, review and testing. Three checks changed the initial AI-generated design:
+About two hours of active work, including research, the first release, and the live organizer workflow. Three checks changed the initial AI-generated design:
 
 - **Database access.** The first draft reused `POSTGRES_USER=seats` as the app login, making it a superuser in the official image. After separating the app role in the init SQL, `pg_roles` showed superuser, create-database and create-role privileges all disabled.
-- **Copy link.** Playwright timed out looking for the visible label. The accessibility tree showed a nameless button because the label used `role="status"`. Moving `aria-live` to the [wrapper](web/src/main.tsx) fixed the lookup. Browser checks verified the copied URL and the manual fallback.
+- **Promotion without refresh.** The initial browser test reloaded the waiting guest’s page. It proved the database promoted the right person, but nobody watching the page would know. I replaced that flow with live updates and checked that promotion and recovery happen without navigation.
 - **Two fresh tabs.** In Chrome, delaying the first event response until a second tab joined let the late cookie overwrite the signup cookie. After reload, cancellation was gone. [Web Locks](web/src/api.ts) now serialize initial reads where supported, and only a successful event read establishes the cookie. Repeating the check produced one initial cookie and preserved cancellation after reload.
