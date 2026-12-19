@@ -24,7 +24,7 @@ compose() {
 }
 
 check_main() {
-    git -C "$src" fetch -q --depth 1 --no-tags https://github.com/khoipn21/seats.git refs/heads/main
+    timeout -k 5s 60s git -C "$src" fetch -q --depth 1 --no-tags https://github.com/khoipn21/seats.git refs/heads/main
     if [[ $(git -C "$src" rev-parse --verify FETCH_HEAD) != "$revision" ]]; then
         echo 'Refusing a revision other than current main.' >&2
         exit 1
@@ -54,7 +54,9 @@ fi
 
 switching=false
 cleanup() {
-    rm -rf -- "$src"
+    local status=$?
+    trap '' HUP INT TERM PIPE
+    set +e
     if [[ $switching == true ]]; then
         if [[ -n $previous ]]; then
             echo "Release failed; restoring $previous." >&2
@@ -64,6 +66,8 @@ cleanup() {
             compose "$revision" stop app
         fi
     fi
+    rm -rf -- "$src"
+    exit "$status"
 }
 
 src=$(mktemp -d /tmp/seats.XXXXXXXX)
@@ -74,10 +78,13 @@ check_main
 # A repeated delivery must not overwrite the image used for rollback.
 if [[ $revision != "$previous" ]]; then
     git -C "$src" checkout -q --detach "$revision"
-    docker build -f "$src/Dockerfile" -t "seats:$revision" "$src"
+    timeout -k 15s 10m docker build -f "$src/Dockerfile" -t "seats:$revision" "$src"
 fi
 compose "$revision" up -d --wait --wait-timeout 90 db
 check_main
+# Recovery must still run if the runner closes the SSH output streams.
+umask 077
+exec >release.log 2>&1
 switching=true
 activate "$revision"
 health https://seats.khoipn.com "$revision"
