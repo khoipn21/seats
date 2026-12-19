@@ -52,7 +52,7 @@ export function CreateEvent() {
               <p className="note" id="zone">Time zone: {Intl.DateTimeFormat().resolvedOptions().timeZone}</p>
             </div>
             <label>Capacity<input name="capacity" type="number" inputMode="numeric" min="1" max="1000" required aria-describedby="capacity" /></label>
-            <p className="note" id="capacity">Choose 1 to 1,000 seats. When a guest cancels, the first person on the waitlist gets their seat.</p>
+            <p className="note" id="capacity">Choose 1 to 1,000 seats. When a seat opens up, it goes to the first person on the waitlist.</p>
             {error && <p role="alert">{error}</p>}
             <button className="primary" type="submit">{pending ? 'Creating…' : 'Create event'}</button>
           </fieldset>

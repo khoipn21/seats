@@ -21,12 +21,12 @@ function CopyLink() {
   }
 
   return (
-    <div className="share">
+    <div className="share" aria-live="polite">
       <button onClick={copy} disabled={state === 'pending'}>
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L11.8 5M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.5" />
         </svg>
-        <span role="status">{state === 'copied' ? 'Link copied' : state === 'pending' ? 'Copying…' : 'Copy link'}</span>
+        {state === 'copied' ? 'Link copied' : state === 'pending' ? 'Copying…' : 'Copy link'}
       </button>
       {state === 'manual' && (
         <label className="note">Copy this link manually:

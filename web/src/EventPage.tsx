@@ -127,7 +127,7 @@ export function EventPage() {
           <span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></svg>{time.format(start)}</span>
         </time>
         <p className="availability">
-          {event.seatsLeft} of {event.capacity} {event.capacity === 1 ? 'seat' : 'seats'} left
+          {event.seatsLeft} {event.seatsLeft === 1 ? 'seat' : 'seats'} left out of {event.capacity}
           {event.closed ? ' · Registration closed' : full && ' · Waitlist open'}
         </p>
         {event.closed && <p className="note">The event has started. Signups and cancellations are closed.</p>}
@@ -174,7 +174,7 @@ export function EventPage() {
             </fieldset>
             <p className="note">
               {adding ? 'Ask before adding a guest. ' : ''}
-              Anyone with the link can see your {adding ? 'guest’s ' : ''}name, not the email. Cancel from this browser.
+              Anyone with the link can see names, not emails. Use this browser to cancel.
             </p>
             {full && <p className="note">If a seat opens up, it goes to the first person on the waitlist.</p>}
           </form>
