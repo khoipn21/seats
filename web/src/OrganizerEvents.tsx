@@ -55,16 +55,16 @@ export function MyEvents() {
         <ol className="event-list">
           {events.map(event => (
             <li key={event.id}>
-              <a href={`/organizer/events/${encodeURIComponent(event.id)}`} aria-labelledby={`title-${event.id}`} aria-describedby={`when-${event.id} seats-${event.id} status-${event.id}`}>
+              <a href={`/organizer/events/${encodeURIComponent(event.id)}`}>
                 <div className="event-title">
-                  <h2 id={`title-${event.id}`} dir="auto">{event.title}</h2>
-                  <time id={`when-${event.id}`} dateTime={event.startsAt}>{schedule.format(new Date(event.startsAt))}</time>
+                  <h2 dir="auto">{event.title}</h2>
+                  <time dateTime={event.startsAt}>{schedule.format(new Date(event.startsAt))}</time>
                 </div>
-                <div className="headcount" id={`seats-${event.id}`}>
+                <div className="headcount">
                   <span>{event.confirmed} / {event.capacity} booked</span>
                   <span>{event.waiting} waiting</span>
                 </div>
-                <div className="event-status" id={`status-${event.id}`}><EventStatus event={event} /></div>
+                <div className="event-status"><EventStatus event={event} /></div>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7" /></svg>
               </a>
             </li>

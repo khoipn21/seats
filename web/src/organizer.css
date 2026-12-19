@@ -103,7 +103,6 @@
 .empty-list, .event-info, .issued { padding-top: var(--section); }
 .workspace > [role='alert'] { margin-block: var(--field); }
 
-/* The full row opens the event, with the title as its accessible link name. */
 .event-list li, .invite-list li { border-bottom: var(--rule); }
 .event-list a {
   display: grid;
