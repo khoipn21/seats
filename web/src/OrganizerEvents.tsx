@@ -26,10 +26,8 @@ function EventStatus({ event }: { event: Pick<SeatEvent, 'status' | 'closed'> })
 
 export function MyEvents() {
   const [events, setEvents] = useState<Summary[]>()
-  let next: string | undefined
-  for (const event of events ?? []) {
-    if (!event.closed && (!next || Date.parse(event.startsAt) < Date.parse(next))) next = event.startsAt
-  }
+  // The dashboard query orders upcoming events by start time.
+  const next = events?.find(event => !event.closed)?.startsAt
   const feed = useOrganizerStream<{ events: Summary[] }>(eventsPath, data => setEvents(data.events), next)
 
   return (

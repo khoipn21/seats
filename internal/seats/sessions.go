@@ -78,10 +78,10 @@ func (s *server) currentOrganizer(r *http.Request) (organizer, error) {
 	}
 	var actor organizer
 	err := s.db.QueryRow(r.Context(), `
-		SELECT o.id, o.username, o.role, s.expires_at
+		SELECT o.id, o.username, o.role
 		FROM organizer_sessions s JOIN organizers o ON o.id = s.organizer_id
 		WHERE s.token_hash = $1 AND s.expires_at > statement_timestamp() AND o.revoked_at IS NULL`,
-		hash).Scan(&actor.ID, &actor.Username, &actor.Role, &actor.ExpiresAt)
+		hash).Scan(&actor.ID, &actor.Username, &actor.Role)
 	return actor, err
 }
 

@@ -16,10 +16,9 @@ import (
 )
 
 type organizer struct {
-	ID        int64     `json:"-"`
-	Username  string    `json:"username"`
-	Role      string    `json:"role"`
-	ExpiresAt time.Time `json:"-"`
+	ID       int64  `json:"-"`
+	Username string `json:"username"`
+	Role     string `json:"role"`
 }
 
 type credentials struct {
