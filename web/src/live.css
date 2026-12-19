@@ -1,0 +1,23 @@
+.live-status {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  gap: .375em;
+  font-size: var(--small);
+  font-weight: 620;
+  letter-spacing: -.01em;
+  color: var(--muted);
+}
+.live-status[data-state='live'] { color: var(--blue); }
+.live-status[data-state='reconnecting'], .guest-availability .canceled { color: var(--danger); }
+
+.guest-availability {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .25rem var(--field);
+}
+.guest-availability .availability { text-wrap: pretty; }
+.registration .movement { display: block; margin-top: .25rem; }
+.guest-signup .primary:disabled:not([aria-busy='true']) { cursor: not-allowed; }

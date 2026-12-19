@@ -3,11 +3,14 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -22,6 +25,9 @@ func main() {
 }
 
 func run() error {
+	if len(os.Args) > 1 && (len(os.Args) != 3 || os.Args[1] != "create-owner") {
+		return errors.New("usage: seats [create-owner <username>] (password on stdin)")
+	}
 	dsn := os.Getenv("DATABASE_URL")
 	if dsn == "" {
 		return errors.New("DATABASE_URL is required")
@@ -32,6 +38,19 @@ func run() error {
 		secure, err = strconv.ParseBool(value)
 		if err != nil {
 			return errors.New("SECURE_COOKIES must be true or false")
+		}
+	}
+
+	var password string
+	if len(os.Args) == 3 {
+		// Allow 72 bytes plus CRLF and read one extra byte to detect overflow.
+		raw, err := io.ReadAll(io.LimitReader(os.Stdin, 75))
+		if err != nil {
+			return errors.New("could not read password from stdin")
+		}
+		password = string(raw)
+		if line, ok := strings.CutSuffix(password, "\n"); ok {
+			password = strings.TrimSuffix(line, "\r")
 		}
 	}
 
@@ -47,11 +66,16 @@ func run() error {
 	if err := seats.Migrate(startup, db); err != nil {
 		return errors.New("could not initialize database; check connectivity and schema permissions")
 	}
+	if len(os.Args) == 3 {
+		return seats.CreateOwner(startup, db, os.Args[2], password)
+	}
 	cancel()
 
 	server := &http.Server{
-		Addr:              ":8080",
-		Handler:           seats.NewHandler(db, secure, os.Getenv("REVISION")),
+		Addr:    ":8080",
+		Handler: seats.NewHandler(db, secure, os.Getenv("REVISION")),
+		// Long-lived event streams must exit before Shutdown can drain.
+		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      15 * time.Second,
