@@ -1,9 +1,15 @@
-import { useState, type FormEvent } from 'react'
-import { createEvent, type SeatEvent } from './api'
+import { lazy, Suspense, useRef, useState, type FormEvent } from 'react'
+import { createEvent, type EventDetails, type SeatEvent } from './api'
 import { privateError } from './Access'
 import { serverNow } from './clock'
+import type { DescriptionInput } from './DescriptionEditor'
+import { ThumbnailField } from './ThumbnailField'
 
-export type EventDetails = Pick<SeatEvent, 'title' | 'startsAt' | 'capacity'>
+const DescriptionEditor = lazy(() => import('./DescriptionEditor').catch(() => ({
+  default: () => <p role="alert">The description editor couldn’t load. You can still save other details without changing the description.</p>,
+})))
+
+export type EventDraft = EventDetails & Pick<SeatEvent, 'id' | 'version' | 'thumbnail'>
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
 
 function localMinute(date: Date) {
@@ -11,14 +17,19 @@ function localMinute(date: Date) {
 }
 
 type Editor = {
-  initial: EventDetails & { version: number }
+  initial: EventDraft
   current: SeatEvent
   discard: () => void
 }
 
-export function EventForm({ edit, save }: { edit?: Editor; save: (details: EventDetails) => Promise<void> }) {
+type Save = (details: EventDetails, thumbnail?: File | null) => Promise<void>
+
+export function EventForm({ edit, save }: { edit?: Editor; save: Save }) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
+  const description = useRef<DescriptionInput>(null)
+  // Undefined preserves the original; only an explicit removal clears it.
+  const [thumbnail, setThumbnail] = useState<File | null>()
   const originalTime = edit && localMinute(new Date(edit.initial.startsAt))
   const minimum = edit ? Math.max(1, edit.current.attendees.length) : 1
   const stale = edit && edit.current.version !== edit.initial.version
@@ -48,7 +59,8 @@ export function EventForm({ edit, save }: { edit?: Editor; save: (details: Event
         title: String(form.get('title')).trim(),
         startsAt: originalStart ?? start.toISOString(),
         capacity: Number(form.get('capacity')),
-      })
+        description: description.current?.read(),
+      }, thumbnail)
     } catch (err) {
       setError(privateError(err))
       setPending(false)
@@ -70,6 +82,13 @@ export function EventForm({ edit, save }: { edit?: Editor; save: (details: Event
         <p className="note" id="capacity">
           {edit ? `Choose ${minimum} to 1,000 seats. You can’t remove booked seats. Adding seats moves guests off the waitlist in order.` : 'Choose 1 to 1,000 seats. When a seat opens up, it goes to the first person on the waitlist.'}
         </p>
+        <div inert={pending}>
+          <div className="field-label">Description <span>Optional</span></div>
+          <Suspense fallback={<p className="note" role="status">Loading editor…</p>}>
+            <DescriptionEditor ref={description} initial={edit?.initial.description} />
+          </Suspense>
+        </div>
+        <ThumbnailField initial={edit?.initial} onChange={setThumbnail} />
         {!pending && (closed ? (
           <p role="alert">This event is closed. You can still copy your draft, but you can’t save it.</p>
         ) : stale ? (
@@ -87,8 +106,8 @@ export function EventForm({ edit, save }: { edit?: Editor; save: (details: Event
 }
 
 export function CreateEvent() {
-  async function save({ title, startsAt, capacity }: EventDetails) {
-    const event = await createEvent(title, startsAt, capacity)
+  async function save(details: EventDetails, thumbnail?: File | null) {
+    const event = await createEvent(details, thumbnail ?? undefined)
     location.assign(`/organizer/events/${encodeURIComponent(event.id)}`)
   }
 

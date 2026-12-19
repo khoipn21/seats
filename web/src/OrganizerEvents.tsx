@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { api, json, RequestError, type SeatEvent } from './api'
+import { api, eventWrite, readEvent, RequestError, type EventDetails, type SeatEvent } from './api'
 import { privateError } from './Access'
 import { CopyLink } from './CopyLink'
-import { EventForm, type EventDetails } from './CreateEvent'
+import { EventForm, type EventDraft } from './CreateEvent'
+import { EventDescription, Thumbnail } from './EventContent'
 import { useOrganizerStream } from './useOrganizerStream'
 import { LiveStatus } from './LiveStatus'
 import { Roster } from './Roster'
@@ -13,7 +14,7 @@ const schedule = new Intl.DateTimeFormat('en-US', {
   hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
 })
 
-type Summary = Pick<SeatEvent, 'id' | 'title' | 'startsAt' | 'capacity' | 'status' | 'closed'> & {
+type Summary = Pick<SeatEvent, 'id' | 'title' | 'thumbnail' | 'startsAt' | 'capacity' | 'status' | 'closed'> & {
   confirmed: number
   waiting: number
 }
@@ -57,8 +58,11 @@ export function MyEvents() {
             <li key={event.id} aria-live="polite" aria-atomic="true">
               <a href={`/organizer/events/${encodeURIComponent(event.id)}`}>
                 <div className="event-title">
-                  <h2 dir="auto">{event.title}</h2>
-                  <time dateTime={event.startsAt}>{schedule.format(new Date(event.startsAt))}</time>
+                  <Thumbnail event={event} lazy />
+                  <div>
+                    <h2 dir="auto">{event.title}</h2>
+                    <time dateTime={event.startsAt}>{schedule.format(new Date(event.startsAt))}</time>
+                  </div>
                 </div>
                 <div className="headcount">
                   <span>{event.confirmed} / {event.capacity} booked</span>
@@ -75,16 +79,16 @@ export function MyEvents() {
   )
 }
 
-type Change = (EventDetails | { status: SeatEvent['status'] }) & { version: number }
+type Change = (EventDetails & { removeThumbnail?: boolean } | { status: SeatEvent['status'] }) & { version: number }
 
-function EventControls({ event, change }: { event: SeatEvent; change: (fields: Change) => Promise<void> }) {
+function EventControls({ event, change }: { event: SeatEvent; change: (fields: Change, file?: File) => Promise<void> }) {
   // Keep the version from the moment the draft or confirmation opened, not the latest render.
-  const [draft, setDraft] = useState<EventDetails & { version: number }>()
+  const [draft, setDraft] = useState<EventDraft>()
   const [cancelVersion, setCancelVersion] = useState<number>()
   const [pending, setPending] = useState<SeatEvent['status']>()
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
-  const { title, startsAt, capacity, version } = event
+  const { id, title, startsAt, capacity, version, description, thumbnail } = event
 
   async function setStatus(status: SeatEvent['status']) {
     if (pending) return
@@ -103,13 +107,13 @@ function EventControls({ event, change }: { event: SeatEvent; change: (fields: C
 
   if (draft) return (
     <EventForm edit={{ initial: draft, current: event, discard: () => setDraft(undefined) }}
-      save={async details => {
-        await change({ ...details, version: draft.version })
+      save={async (details, file) => {
+        await change({ ...details, version: draft.version, removeThumbnail: file === null || undefined }, file ?? undefined)
         setDraft(undefined)
         setSaved(true)
       }} />
   )
-  if (event.closed) return null
+  if (event.closed) return <EventDescription value={description} />
   const paused = event.status === 'paused'
   return (
     <div className="event-controls" aria-busy={!!pending}>
@@ -126,7 +130,7 @@ function EventControls({ event, change }: { event: SeatEvent; change: (fields: C
       ) : (
         <div className="actions">
           <button className="secondary" disabled={!!pending} onClick={() => {
-            setError(''); setSaved(false); setDraft({ title, startsAt, capacity, version })
+            setError(''); setSaved(false); setDraft({ id, title, startsAt, capacity, version, description, thumbnail })
           }}>Edit details</button>
           <button className="secondary" disabled={!!pending} onClick={() => void setStatus(paused ? 'open' : 'paused')}>
             {pending === 'open' ? 'Reopening…' : pending === 'paused' ? 'Pausing…' : paused ? 'Reopen signups' : 'Pause signups'}
@@ -138,6 +142,7 @@ function EventControls({ event, change }: { event: SeatEvent; change: (fields: C
       )}
       {error && <p role="alert">{error}</p>}
       {saved && <p className="notice" role="status">Changes saved.</p>}
+      <EventDescription value={description} />
     </div>
   )
 }
@@ -149,15 +154,16 @@ export function ManageEvent({ id }: { id: string }) {
 
   // A stream read and a PATCH can finish out of order. Reaching the cutoff alone
   // doesn't advance the revision, so don't reopen a closed snapshot on a tie.
-  function receive(next: SeatEvent) {
+  function receive(data: unknown) {
+    const next = readEvent(data)
     setEvent(current => current && (current.revision > next.revision ||
       (current.revision === next.revision && current.closed)) ? current : next)
   }
   const feed = useOrganizerStream(path, receive, event?.closed ? undefined : event?.startsAt)
 
-  async function change(fields: Change) {
+  async function change(fields: Change, file?: File) {
     try {
-      receive(await api<SeatEvent>(path, json('PATCH', fields)))
+      receive(await api(path, eventWrite('PATCH', fields, file)))
     } catch (err) {
       if (err instanceof RequestError && (err.status === 409 || err.status === 0 || err.status >= 500)) feed.refresh()
       throw err
@@ -184,7 +190,7 @@ export function ManageEvent({ id }: { id: string }) {
     <>
       <title>{`${event.title} · Manage event · Seats`}</title>
       <div className="workspace-heading">
-        <img src="/chairs.webp" alt="" />
+        <Thumbnail event={event} />
         <div>
           <h1 dir="auto">{event.title}</h1>
           <time dateTime={event.startsAt}>{schedule.format(new Date(event.startsAt))}</time>
