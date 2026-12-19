@@ -49,6 +49,7 @@ func NewHandler(db *pgxpool.Pool, secureCookies bool, revision string, images Th
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "revision": revision})
 	})
 	s.accountRoutes(mux)
+	mux.HandleFunc("GET /api/events", s.directory)
 	mux.HandleFunc("GET /api/organizer/events", s.dashboard)
 	mux.HandleFunc("GET /api/organizer/events/{id}", eventRoute(s.managedEvent))
 	mux.HandleFunc("GET /api/events/{id}", eventRoute(s.show))
@@ -93,6 +94,7 @@ func NewHandler(db *pgxpool.Pool, secureCookies bool, revision string, images Th
 	routes.HandleFunc("POST /api/events", eventWrite(s, s.create))
 	routes.HandleFunc("PATCH /api/organizer/events/{id}", eventRoute(eventWrite(s, s.edit)))
 	routes.HandleFunc("GET /api/events/{id}/thumbnail/{key}", eventRoute(s.thumbnail))
+	routes.HandleFunc("GET /api/directory/stream", s.directoryStream)
 	routes.HandleFunc("GET /api/events/{id}/stream", eventRoute(s.eventStream))
 	routes.HandleFunc("GET /api/organizer/stream", s.organizerStream)
 	routes.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {

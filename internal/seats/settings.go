@@ -24,6 +24,7 @@ type eventDetails struct {
 	capacity    int
 	description json.RawMessage
 	thumbnail   string
+	listed      bool
 }
 
 type eventEdit struct {
@@ -31,6 +32,7 @@ type eventEdit struct {
 	status          string
 	details         eventDetails
 	setDescription  bool
+	setListed       bool
 	removeThumbnail bool
 }
 
@@ -87,7 +89,7 @@ func (s *server) prepareThumbnail(ctx context.Context, id string, organizerID, v
 func (s *server) createEvent(ctx context.Context, organizerID int64, details eventDetails) (event, error) {
 	e := event{
 		ID: rand.Text(), Title: details.title, StartsAt: details.start, Capacity: details.capacity,
-		Description: details.description, Thumbnail: details.thumbnail,
+		Description: details.description, Thumbnail: details.thumbnail, Listed: details.listed,
 		SeatsLeft: details.capacity, Attendees: []guest{}, Waitlist: []guest{},
 	}
 	err := writeTx(ctx, s.db, func(tx pgx.Tx) error {
@@ -100,10 +102,10 @@ func (s *server) createEvent(ctx context.Context, organizerID int64, details eve
 			}
 		}
 		err := tx.QueryRow(ctx, `
-			INSERT INTO events (id, title, starts_at, capacity, organizer_id, description, thumbnail)
-			SELECT $1, $2, $3::timestamptz, $4, $5, $6, $7 WHERE $3 > clock_timestamp()
+			INSERT INTO events (id, title, starts_at, capacity, organizer_id, description, thumbnail, listed)
+			SELECT $1, $2, $3::timestamptz, $4, $5, $6, $7, $8 WHERE $3 > clock_timestamp()
 			RETURNING status, revision, version`,
-			e.ID, e.Title, e.StartsAt, e.Capacity, organizerID, e.Description, e.Thumbnail).
+			e.ID, e.Title, e.StartsAt, e.Capacity, organizerID, e.Description, e.Thumbnail, e.Listed).
 			Scan(&e.Status, &e.Revision, &e.Version)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errStart
@@ -116,18 +118,20 @@ func (s *server) createEvent(ctx context.Context, organizerID int64, details eve
 		}
 		return event{}, err
 	}
-	s.updates.eventChanged(e.ID, organizerID)
+	s.updates.eventChanged(e.ID, organizerID, e.Listed)
 	return e, nil
 }
 
 func (s *server) editEvent(ctx context.Context, id string, organizerID int64, edit eventEdit) (event, error) {
 	var e event
 	var previousThumbnail string
+	var wasPublished bool
 	err := writeTx(ctx, s.db, func(tx pgx.Tx) error {
 		current, err := lockEvent(ctx, tx, id, &organizerID)
 		if err != nil {
 			return err
 		}
+		wasPublished = current.listed && current.status == "open"
 		if current.version != edit.version {
 			return errStaleVersion
 		}
@@ -140,6 +144,9 @@ func (s *server) editEvent(ctx context.Context, id string, organizerID int64, ed
 				WHERE id = $1`, id, edit.status)
 		} else {
 			next := edit.details
+			if !edit.setListed {
+				next.listed = current.listed
+			}
 			if !edit.setDescription {
 				next.description = current.description
 			}
@@ -153,7 +160,7 @@ func (s *server) editEvent(ctx context.Context, id string, organizerID int64, ed
 				previousThumbnail = current.thumbnail
 			}
 			if next.title != current.title || next.capacity != current.capacity || !next.start.Equal(current.start) ||
-				next.thumbnail != current.thumbnail || !bytes.Equal(next.description, current.description) {
+				next.listed != current.listed || next.thumbnail != current.thumbnail || !bytes.Equal(next.description, current.description) {
 				err = updateDetails(ctx, tx, id, current.capacity, next)
 			}
 		}
@@ -170,7 +177,7 @@ func (s *server) editEvent(ctx context.Context, id string, organizerID int64, ed
 		return event{}, err
 	}
 	if e.Version != edit.version {
-		s.updates.eventChanged(id, organizerID)
+		s.updates.eventChanged(id, organizerID, wasPublished || (e.Listed && e.Status == "open"))
 	}
 	if previousThumbnail != "" {
 		s.discardThumbnail(previousThumbnail)
@@ -195,9 +202,9 @@ func updateDetails(ctx context.Context, tx pgx.Tx, id string, capacity int, next
 	}
 	tag, err := tx.Exec(ctx, `
 		UPDATE events SET title = $2, starts_at = $3, capacity = $4, description = $5, thumbnail = $6,
-		       revision = revision + 1, version = version + 1
+		       listed = $7, revision = revision + 1, version = version + 1
 		WHERE id = $1 AND $3::timestamptz > clock_timestamp()`,
-		id, next.title, next.start, next.capacity, next.description, next.thumbnail)
+		id, next.title, next.start, next.capacity, next.description, next.thumbnail, next.listed)
 	if err == nil && tag.RowsAffected() == 0 {
 		return errStart
 	}

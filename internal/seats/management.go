@@ -17,6 +17,19 @@ type eventSummary struct {
 	Waiting   int       `json:"waiting"`
 	Status    string    `json:"status"`
 	Closed    bool      `json:"closed"`
+	Listed    bool      `json:"listed"`
+}
+
+const summarySelect = `
+		SELECT e.id, e.title, e.thumbnail, e.starts_at, e.capacity, e.status, e.listed,
+		       e.starts_at <= statement_timestamp() OR e.status = 'canceled' AS closed,
+		       count(r.id)
+		FROM events e LEFT JOIN registrations r ON r.event_id = e.id`
+
+func (s *server) directory(w http.ResponseWriter, r *http.Request) {
+	s.writeSummaries(w, r, summarySelect+`
+		WHERE e.listed AND e.status = 'open' AND e.starts_at > statement_timestamp()
+		GROUP BY e.id ORDER BY e.starts_at, e.id`)
 }
 
 func (s *server) dashboard(w http.ResponseWriter, r *http.Request) {
@@ -24,13 +37,13 @@ func (s *server) dashboard(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rows, err := s.db.Query(r.Context(), `
-		SELECT e.id, e.title, e.thumbnail, e.starts_at, e.capacity, e.status,
-		       e.starts_at <= statement_timestamp() OR e.status = 'canceled' AS closed,
-		       count(r.id)
-		FROM events e LEFT JOIN registrations r ON r.event_id = e.id
+	s.writeSummaries(w, r, summarySelect+`
 		WHERE e.organizer_id = $1
 		GROUP BY e.id ORDER BY closed, e.starts_at, e.id`, user.ID)
+}
+
+func (s *server) writeSummaries(w http.ResponseWriter, r *http.Request, query string, args ...any) {
+	rows, err := s.db.Query(r.Context(), query, args...)
 	if err != nil {
 		storeError(w, err)
 		return
@@ -40,7 +53,8 @@ func (s *server) dashboard(w http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var e eventSummary
 		var total int
-		if err := rows.Scan(&e.ID, &e.Title, &e.Thumbnail, &e.StartsAt, &e.Capacity, &e.Status, &e.Closed, &total); err != nil {
+		if err := rows.Scan(&e.ID, &e.Title, &e.Thumbnail, &e.StartsAt, &e.Capacity,
+			&e.Status, &e.Listed, &e.Closed, &total); err != nil {
 			storeError(w, err)
 			return
 		}
@@ -75,6 +89,7 @@ type eventInput struct {
 	StartsAt    string          `json:"startsAt"`
 	Capacity    int             `json:"capacity"`
 	Description json.RawMessage `json:"description"`
+	Listed      json.RawMessage `json:"listed"`
 }
 
 func (input eventInput) validate(w http.ResponseWriter) (eventDetails, bool) {
@@ -92,6 +107,11 @@ func (input eventInput) validate(w http.ResponseWriter) (eventDetails, bool) {
 		problem(w, http.StatusBadRequest, "Enter a whole number of seats between 1 and 1000.")
 		return eventDetails{}, false
 	}
+	var listed bool
+	if input.Listed != nil && (string(input.Listed) == "null" || json.Unmarshal(input.Listed, &listed) != nil) {
+		problem(w, http.StatusBadRequest, "Choose whether to list the event on the homepage.")
+		return eventDetails{}, false
+	}
 	description, err := normalizeDescription(input.Description)
 	if err != nil {
 		problem(w, http.StatusBadRequest, err.Error())
@@ -99,7 +119,7 @@ func (input eventInput) validate(w http.ResponseWriter) (eventDetails, bool) {
 	}
 	return eventDetails{
 		title: title, start: start.UTC().Truncate(time.Microsecond), capacity: input.Capacity,
-		description: description,
+		description: description, listed: listed,
 	}, true
 }
 
@@ -140,6 +160,8 @@ func (s *server) edit(w http.ResponseWriter, r *http.Request, user organizer, fi
 		var input eventInput
 		input.Description, edit.setDescription = fields["description"]
 		delete(fields, "description")
+		input.Listed, edit.setListed = fields["listed"]
+		delete(fields, "listed")
 		if remove, present := fields["removeThumbnail"]; present {
 			if string(remove) == "null" || json.Unmarshal(remove, &edit.removeThumbnail) != nil ||
 				(edit.removeThumbnail && photo != nil) {
