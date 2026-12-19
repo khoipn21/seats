@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	_ "embed"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -20,10 +21,13 @@ var organizerSchema string
 //go:embed migrations/003_event_controls.sql
 var eventSchema string
 
+//go:embed migrations/004_event_content.sql
+var contentSchema string
+
 // Migrate initializes the schema and demo together, safely across repeated starts.
 func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 	return writeTx(ctx, db, func(tx pgx.Tx) error {
-		for _, migration := range [...]string{bootstrap, organizerSchema, eventSchema} {
+		for _, migration := range [...]string{bootstrap, organizerSchema, eventSchema, contentSchema} {
 			if _, err := tx.Exec(ctx, migration); err != nil {
 				return err
 			}
@@ -58,6 +62,9 @@ type event struct {
 	Closed    bool      `json:"closed"`
 	Attendees []guest   `json:"attendees"`
 	Waitlist  []guest   `json:"waitlist"`
+
+	Description json.RawMessage `json:"description"`
+	Thumbnail   string          `json:"thumbnail"`
 }
 
 type guest struct {
@@ -77,10 +84,12 @@ type queryer interface {
 }
 
 // A single statement gives GET a consistent snapshot. Foreign IDs never leave SQL.
+// Send the document on the first row only, even for an unbounded waitlist.
 func readEvent(ctx context.Context, db queryer, id string, owner []byte, organizerID *int64) (event, error) {
 	rows, err := db.Query(ctx, `
 		SELECT e.title, e.starts_at, e.capacity, e.status, e.revision, e.version,
 		       e.starts_at <= statement_timestamp() OR e.status = 'canceled',
+		       CASE WHEN row_number() OVER (ORDER BY r.id) = 1 THEN e.description END, e.thumbnail,
 		       COALESCE(r.name, ''), CASE WHEN r.owner_hash = $2 THEN r.id::text ELSE '' END
 		FROM events e LEFT JOIN registrations r ON r.event_id = e.id
 		WHERE e.id = $1 AND ($3::bigint IS NULL OR e.organizer_id = $3)
@@ -91,11 +100,15 @@ func readEvent(ctx context.Context, db queryer, id string, owner []byte, organiz
 	defer rows.Close()
 	e := event{ID: id}
 	roster := []guest{}
+	var description []byte
 	for rows.Next() {
 		var g guest
 		if err := rows.Scan(&e.Title, &e.StartsAt, &e.Capacity, &e.Status, &e.Revision, &e.Version,
-			&e.Closed, &g.Name, &g.RegistrationID); err != nil {
+			&e.Closed, &description, &e.Thumbnail, &g.Name, &g.RegistrationID); err != nil {
 			return event{}, err
+		}
+		if description != nil {
+			e.Description = description
 		}
 		if g.Name != "" { // An empty event produces one LEFT JOIN row with no guest.
 			roster = append(roster, g)
@@ -126,10 +139,12 @@ type lockedEvent struct {
 func lockEvent(ctx context.Context, tx pgx.Tx, id string, organizerID *int64) (lockedEvent, error) {
 	var current lockedEvent
 	err := tx.QueryRow(ctx, `
-		SELECT COALESCE(organizer_id, 0), status, version, title, starts_at, capacity
+		SELECT COALESCE(organizer_id, 0), status, version, title, starts_at, capacity,
+		       CASE WHEN $2::bigint IS NOT NULL THEN description END, thumbnail
 		FROM events WHERE id = $1 AND ($2::bigint IS NULL OR organizer_id = $2)
 		FOR UPDATE`, id, organizerID).Scan(
-		&current.organizerID, &current.status, &current.version, &current.title, &current.start, &current.capacity)
+		&current.organizerID, &current.status, &current.version, &current.title, &current.start, &current.capacity,
+		(*[]byte)(&current.description), &current.thumbnail)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return lockedEvent{}, errEvent
 	}

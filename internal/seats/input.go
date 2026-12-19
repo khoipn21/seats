@@ -18,17 +18,24 @@ func readJSON(w http.ResponseWriter, r *http.Request, input any) bool {
 		problem(w, http.StatusUnsupportedMediaType, "Send the request as application/json.")
 		return false
 	}
-	const maxBody = 8 << 10
-	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
+	return decodeJSON(w, r.Body, r.ContentLength, 8<<10, input)
+}
+
+func decodeJSON(w http.ResponseWriter, body io.ReadCloser, size, maxBody int64, input any) bool {
+	if size > maxBody {
+		problem(w, http.StatusRequestEntityTooLarge, "Request too large. Shorten the input and try again.")
+		return false
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, body, maxBody))
 	decoder.DisallowUnknownFields()
-	err = decoder.Decode(input)
+	err := decoder.Decode(input)
 	if err == nil {
 		err = decoder.Decode(&struct{}{})
 		if err == io.EOF {
 			return true
 		}
 	}
-	if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge || r.ContentLength > maxBody {
+	if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
 		problem(w, http.StatusRequestEntityTooLarge, "Request too large. Shorten the input and try again.")
 	} else {
 		problem(w, http.StatusBadRequest, "Send one JSON object with the required fields and valid values.")

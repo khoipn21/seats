@@ -24,6 +24,8 @@ services:
     environment:
       DATABASE_URL: postgres://seats:seats@db:5432/seats?sslmode=disable
       REVISION: ${REVISION:-dev}
+      R2_WORKER_URL: ${R2_WORKER_URL:-}
+      R2_WORKER_TOKEN: ${R2_WORKER_TOKEN:-}
     ports:
       - "127.0.0.1:8080:8080"
 

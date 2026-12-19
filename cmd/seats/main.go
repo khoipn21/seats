@@ -71,9 +71,19 @@ func run() error {
 	}
 	cancel()
 
+	images := seats.LocalThumbnails(db)
+	endpoint, token := os.Getenv("R2_WORKER_URL"), os.Getenv("R2_WORKER_TOKEN")
+	if secure || endpoint != "" || token != "" {
+		images, err = seats.R2Thumbnails(endpoint, token)
+		if err != nil {
+			return err
+		}
+	}
+	go seats.RetryThumbnailCleanup(ctx, db, images)
+
 	server := &http.Server{
 		Addr:    ":8080",
-		Handler: seats.NewHandler(db, secure, os.Getenv("REVISION")),
+		Handler: seats.NewHandler(db, secure, os.Getenv("REVISION"), images),
 		// Long-lived event streams must exit before Shutdown can drain.
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 5 * time.Second,

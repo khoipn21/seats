@@ -32,6 +32,8 @@ services:
       DATABASE_URL: postgres://seats:${SEATS_PASSWORD:?}@db:5432/seats?sslmode=disable
       SECURE_COOKIES: "true"
       REVISION: ${REVISION:?}
+      R2_WORKER_URL: ${R2_WORKER_URL:?Set the private R2 gateway URL}
+      R2_WORKER_TOKEN: ${R2_WORKER_TOKEN:?Set the R2 gateway secret}
     ports:
       - "127.0.0.1:8234:8080"
 
