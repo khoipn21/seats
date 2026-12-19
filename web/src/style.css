@@ -77,6 +77,14 @@ header {
   gap: .18em;
 }
 .wordmark img { width: .95em; }
+.guest-nav { display: flex; align-items: center; gap: var(--section); }
+@media (max-width: 22rem) {
+  .wordmark { font-size: 1.875rem; }
+}
+@media (max-width: 29rem) {
+  .event-header { flex-wrap: wrap; padding-top: .5rem; }
+  .event-header .guest-nav { width: 100%; justify-content: space-between; font-size: var(--small); }
+}
 
 /* On small screens the square print, title and link form a single masthead. */
 main {

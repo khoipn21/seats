@@ -263,3 +263,74 @@ test('rich event content, thumbnail removal, live updates and guest draft preser
   await text(guest, 'Updated rehearsal details.').waitFor()
   assert.equal(await guest.locator('img[src*="/thumbnail/"]').count(), 0)
 })
+
+test('public directory preserves its URL, opens an event, and tracks publishing live', async t => {
+  requireFixture()
+  const browser = await chromium.launch({ channel: 'chrome' })
+  t.after(() => browser.close())
+
+  const ownerContext = await browser.newContext()
+  const owner = await ownerContext.newPage()
+  await signIn(owner)
+
+  const title = `Directory rehearsal ${Date.now()}`
+  const response = await owner.request.post(`${baseURL}/api/events`, {
+    data: {
+      title,
+      startsAt: new Date(Date.now() + 2 * 86_400_000).toISOString(),
+      capacity: 1,
+      listed: true,
+    },
+  })
+  assert.equal(response.status(), 201)
+  const { id } = await response.json()
+  assert.ok(id)
+
+  const home = await browser.newPage()
+  await home.goto(`${baseURL}/`)
+  assert.equal(new URL(home.url()).pathname, '/')
+  const registerLink = home.getByRole('link', {
+    name: new RegExp(`(?=.*${title})(?=.*1 seat left)(?=.*Register)`),
+  })
+  await registerLink.waitFor()
+  assert.equal(await registerLink.getAttribute('href'), `/e/${id}`)
+
+  await registerLink.click()
+  await home.getByRole('heading', { name: title, exact: true }).waitFor()
+  assert.equal(new URL(home.url()).pathname, `/e/${id}`)
+  await home.goBack()
+  await home.getByRole('heading', { name: 'Upcoming events', exact: true }).waitFor()
+  assert.equal(new URL(home.url()).pathname, '/')
+  await registerLink.waitFor()
+
+  const guestContext = await browser.newContext()
+  const guest = await guestContext.newPage()
+  await guest.goto(`${baseURL}/e/${id}`)
+  await text(guest, 'Live').waitFor()
+  await guest.getByLabel('Name', { exact: true }).fill('Directory guest')
+  await guest.getByLabel('Email', { exact: true }).fill(`directory-${Date.now()}@example.test`)
+  await button(guest, 'Reserve a seat').click()
+  await text(guest, 'Directory guest · Seat confirmed').waitFor()
+  await registerLink.waitFor({ state: 'hidden' })
+  const waitlistLink = home.getByRole('link', {
+    name: new RegExp(`(?=.*${title})(?=.*Join waitlist)`),
+  })
+  await waitlistLink.waitFor()
+
+  await owner.goto(`${baseURL}/organizer/events/${id}`)
+  await owner.getByRole('heading', { name: title, exact: true }).waitFor()
+  await button(owner, 'Edit details').click()
+  const listed = owner.getByLabel('Publish on homepage', { exact: true })
+  await listed.waitFor()
+  assert.equal(await listed.isChecked(), true)
+  await listed.uncheck()
+  await button(owner, 'Save changes').click()
+  await text(owner, 'Changes saved.').waitFor()
+  await waitlistLink.waitFor({ state: 'hidden' })
+
+  await button(owner, 'Edit details').click()
+  await listed.check()
+  await button(owner, 'Save changes').click()
+  await text(owner, 'Changes saved.').waitFor()
+  await waitlistLink.waitFor()
+})

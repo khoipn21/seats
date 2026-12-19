@@ -23,6 +23,7 @@ export type SeatEvent = {
   thumbnail?: string
   startsAt: string
   capacity: number
+  listed: boolean
   seatsLeft: number
   status: 'open' | 'paused' | 'canceled'
   revision: number
@@ -32,7 +33,11 @@ export type SeatEvent = {
   waitlist: Guest[]
 }
 
-export type EventDetails = Pick<SeatEvent, 'title' | 'startsAt' | 'capacity' | 'description'>
+export type EventDetails = Pick<SeatEvent, 'title' | 'startsAt' | 'capacity' | 'description' | 'listed'>
+export type EventSummary = Pick<SeatEvent, 'id' | 'title' | 'thumbnail' | 'startsAt' | 'capacity' | 'status' | 'closed' | 'listed'> & {
+  confirmed: number
+  waiting: number
+}
 
 export class RequestError extends Error {
   constructor(message: string, readonly status = 0) {
@@ -88,6 +93,7 @@ function isEvent(value: unknown): value is SeatEvent {
   return isObject(value) && typeof value.id === 'string' && typeof value.title === 'string' &&
     (value.description == null || isDescription(value.description)) &&
     (value.thumbnail === undefined || typeof value.thumbnail === 'string') &&
+    typeof value.listed === 'boolean' &&
     typeof value.startsAt === 'string' && Number.isFinite(Date.parse(value.startsAt)) &&
     Number.isInteger(value.capacity) && Number.isInteger(value.seatsLeft) &&
     (value.status === 'open' || value.status === 'paused' || value.status === 'canceled') &&

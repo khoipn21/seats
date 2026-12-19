@@ -60,6 +60,7 @@ export function EventForm({ edit, save }: { edit?: Editor; save: Save }) {
         startsAt: originalStart ?? start.toISOString(),
         capacity: Number(form.get('capacity')),
         description: description.current?.read(),
+        listed: form.has('listed'),
       }, thumbnail)
     } catch (err) {
       setError(privateError(err))
@@ -89,6 +90,13 @@ export function EventForm({ edit, save }: { edit?: Editor; save: Save }) {
           </Suspense>
         </div>
         <ThumbnailField initial={edit?.initial} onChange={setThumbnail} />
+        <div className="publishing">
+          <label>
+            <input name="listed" type="checkbox" defaultChecked={edit?.initial.listed ?? true} aria-describedby="visibility" />
+            Publish on homepage
+          </label>
+          <p className="note" id="visibility">Anyone can find the event and see guest names while signups are open. Uncheck to share by link only.</p>
+        </div>
         {!pending && (closed ? (
           <p role="alert">This event is closed. You can still copy your draft, but you can’t save it.</p>
         ) : stale ? (
