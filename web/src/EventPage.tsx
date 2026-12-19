@@ -59,6 +59,26 @@ export function EventPage() {
     return () => controller.abort()
   }, [])
 
+  // Recheck an open page at the start time, without letting a late read undo a write.
+  useEffect(() => {
+    if (!snapshot || snapshot.closed || pending) return
+    const delay = Date.parse(snapshot.startsAt) - Date.now()
+    if (delay <= 0) return
+    const controller = new AbortController()
+    const timer = window.setTimeout(async () => {
+      try {
+        const next = await getEvent(snapshot.id, controller.signal)
+        if (!controller.signal.aborted) {
+          setEvent(current => current === snapshot ? next : current)
+          if (next.closed) setCancelId(undefined)
+        }
+      } catch (err) {
+        if (!controller.signal.aborted) setError(errorMessage(err))
+      }
+    }, Math.min(delay + 100, 2_147_483_647))
+    return () => { clearTimeout(timer); controller.abort() }
+  }, [snapshot, pending])
+
   if (!snapshot) return error ? (
     <>
       <title>Event unavailable · Seats</title>
@@ -138,17 +158,21 @@ export function EventPage() {
               <h2>Your {owned.length === 1 ? 'registration' : 'registrations'}</h2>
               {owned.map(({ id, name, position }) => (
                 <div className="registration" key={id}>
-                  <p><bdi>{name}</bdi> · <strong>{position ? `Waitlist #${position}` : 'Seat confirmed'}</strong></p>
+                  <p id={`guest-${id}`}><bdi>{name}</bdi> · <strong>{position ? `Waitlist #${position}` : 'Seat confirmed'}</strong></p>
                   {!event.closed && !adding && (
                     <button className="text-action" disabled={pending} aria-expanded={cancelId === id}
+                      aria-describedby={`guest-${id}`}
                       onClick={() => { setCancelId(cancelId === id ? undefined : id); setError(''); setNotice('') }}>
                       {cancelId === id ? 'Keep place' : position ? 'Leave waitlist' : 'Cancel reservation'}
                     </button>
                   )}
                   {cancelId === id && (
                     <div className="confirm">
-                      <p className="note">You’ll lose this place. If you sign up again, you’ll go to the end of the line.</p>
-                      <button disabled={pending} onClick={() => void save({ id })}>
+                      <p className="note">
+                        {position ? 'Leaving also releases any seat you’ve just been given. ' : 'You’ll lose this seat. '}
+                        If you sign up again, you’ll go to the end of the line.
+                      </p>
+                      <button disabled={pending} aria-describedby={`guest-${id}`} onClick={() => void save({ id })}>
                         {pending ? 'Canceling…' : 'Confirm cancellation'}
                       </button>
                     </div>
