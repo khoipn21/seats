@@ -1,63 +1,122 @@
-import { useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/geist/wght.css'
 import './style.css'
+import './organizer.css'
 import chair from './chair.svg'
+import { api, errorMessage } from './api'
+import { Access, SignOut, type Session } from './Access'
+import { CopyLink } from './CopyLink'
 import { CreateEvent } from './CreateEvent'
 import { EventPage } from './EventPage'
+import { MyEvents, ManageEvent } from './OrganizerEvents'
+import { Invitations } from './Invitations'
 
-function CopyLink() {
-  const [state, setState] = useState<'idle' | 'pending' | 'copied' | 'manual'>('idle')
-  const link = location.origin + location.pathname
+if (location.pathname === '/') history.replaceState(null, '', '/e/demo')
+const path = location.pathname
+const guest = path.startsWith('/e/')
+const invite = path === '/organizer/invite'
+const managing = path.match(/^\/organizer\/events\/([a-zA-Z0-9_-]+)$/)
 
-  async function copy() {
-    setState('pending')
-    try {
-      await navigator.clipboard.writeText(link)
-      setState('copied')
-    } catch {
-      setState('manual')
-    }
-  }
-
+function Header({ session }: { session?: Session | null }) {
+  const signedIn = guest ? null : session
   return (
-    <div className="share" aria-live="polite">
-      <button onClick={copy} disabled={state === 'pending'}>
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7L11.8 5M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.5" />
-        </svg>
-        {state === 'copied' ? 'Link copied' : state === 'pending' ? 'Copying…' : 'Copy link'}
-      </button>
-      {state === 'manual' && (
-        <label className="note">Copy this link manually:
-          <input readOnly autoFocus value={link} onFocus={e => e.currentTarget.select()} />
-        </label>
+    <header className={signedIn ? 'host-header' : undefined}>
+      <a className="wordmark" href="/"><img src={chair} alt="" />Seats</a>
+      {signedIn ? (
+        <>
+          <nav aria-label="Organizer">
+            <a href="/organizer" aria-current={path === '/organizer' ? 'page' : undefined}>My events</a>
+            {signedIn.role === 'owner' && (
+              <a href="/organizer/invitations" aria-current={path === '/organizer/invitations' ? 'page' : undefined}>Invitations</a>
+            )}
+          </nav>
+          <SignOut username={signedIn.username} />
+        </>
+      ) : guest || invite ? (
+        <a href="/organizer">{session ? 'My events' : 'Organizer sign in'}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7" /></svg></a>
+      ) : (
+        <a href="/e/demo">View demo<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13" /></svg></a>
       )}
-    </div>
+    </header>
+  )
+}
+
+function Poster({ children }: { children: ReactNode }) {
+  return (
+    <main>
+      <div className="poster">
+        <img className="print" src="/chairs.webp" alt="" />
+        {guest && <CopyLink path={path} />}
+      </div>
+      <div className="page">{children}</div>
+    </main>
+  )
+}
+
+function Organizer({ session, error }: { session?: Session | null; error: string }) {
+  if (session === undefined) return (
+    <Poster>
+      <title>Organizer · Seats</title>
+      <h1>Organizer</h1>
+      <div className="content">
+        {error ? <><p role="alert">{error}</p><a className="text-action" href={path}>Try again</a></> : <p role="status">Loading…</p>}
+      </div>
+    </Poster>
+  )
+  if (!session) return <Poster><Access returnTo={path} /></Poster>
+  if (path === '/organizer/new') return <Poster><CreateEvent /></Poster>
+  if (path === '/organizer/invitations' && session.role !== 'owner') return (
+    <Poster>
+      <title>Owner access required · Seats</title>
+      <h1>Owner access required</h1>
+      <p className="content">Only the site owner can invite organizers.</p>
+    </Poster>
+  )
+  return (
+    <main className="workspace">
+      {path === '/organizer/invitations' ? <Invitations /> : managing ? <ManageEvent id={managing[1]} /> : <MyEvents />}
+    </main>
   )
 }
 
 function App() {
-  const creating = location.pathname === '/'
+  const [session, setSession] = useState<Session | null>()
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let request: AbortController | undefined
+    let previous: Session | null | undefined
+    async function identify() {
+      request?.abort()
+      request = new AbortController()
+      const { signal } = request
+      try {
+        const { session } = await api<{ session: Session | null }>('/api/viewer', { signal })
+        if (signal.aborted) return
+        // Don't carry a private page or a draft across accounts in different tabs.
+        if (!guest && previous !== undefined && previous?.username !== session?.username) {
+          location.replace(previous ? '/organizer' : path)
+          return
+        }
+        if (!guest && !session && path !== '/organizer') history.replaceState(null, '', '/organizer')
+        previous = session
+        setSession(session)
+        setError('')
+      } catch (err) {
+        if (!signal.aborted) setError(errorMessage(err))
+      }
+    }
+    const resume = () => { if (!document.hidden) void identify() }
+    void identify()
+    document.addEventListener('visibilitychange', resume)
+    return () => { request?.abort(); document.removeEventListener('visibilitychange', resume) }
+  }, [])
+
   return (
     <>
-      <header>
-        <a className="wordmark" href="/"><img src={chair} alt="" />Seats</a>
-        {creating ? (
-          <a href="/e/demo">View demo<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13" /></svg></a>
-        ) : (
-          <a href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18M12 3v18" /></svg>Create event</a>
-        )}
-      </header>
-      <main>
-        <div className="poster">
-          <img className="print" src="/chairs.webp" alt="" />
-          {!creating && <CopyLink />}
-        </div>
-        <div className="page">
-          {creating ? <CreateEvent /> : <EventPage />}
-        </div>
-      </main>
+      <Header session={session} />
+      {guest ? <Poster><EventPage /></Poster> : <Organizer session={session} error={error} />}
     </>
   )
 }
@@ -67,4 +126,17 @@ window.addEventListener('pageshow', event => {
   if (event.persisted) location.reload()
 })
 
-createRoot(document.getElementById('root')!).render(<App />)
+const root = createRoot(document.getElementById('root')!)
+if (invite) {
+  let invitation = 0
+  function openInvitation() {
+    // Never send the fragment in a URL or store it in history, markup or a form field.
+    const token = location.hash.slice(1)
+    history.replaceState(null, '', path)
+    root.render(<><Header /><Poster><Access key={++invitation} token={token} /></Poster></>)
+  }
+  openInvitation()
+  window.addEventListener('hashchange', openInvitation)
+} else {
+  root.render(<App />)
+}
