@@ -72,8 +72,8 @@ func run() error {
 	cancel()
 
 	server := &http.Server{
-		Addr:              ":8080",
-		Handler:           seats.NewHandler(db, secure, os.Getenv("REVISION")),
+		Addr:    ":8080",
+		Handler: seats.NewHandler(db, secure, os.Getenv("REVISION")),
 		// Long-lived event streams must exit before Shutdown can drain.
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 5 * time.Second,
