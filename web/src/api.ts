@@ -6,6 +6,9 @@ export type SeatEvent = {
   startsAt: string
   capacity: number
   seatsLeft: number
+  status: 'open' | 'paused' | 'canceled'
+  revision: number
+  version: number
   closed: boolean
   attendees: Guest[]
   waitlist: Guest[]
@@ -35,46 +38,65 @@ function isEvent(value: unknown): value is SeatEvent {
   return isObject(value) && typeof value.id === 'string' && typeof value.title === 'string' &&
     typeof value.startsAt === 'string' && Number.isFinite(Date.parse(value.startsAt)) &&
     Number.isInteger(value.capacity) && Number.isInteger(value.seatsLeft) &&
+    (value.status === 'open' || value.status === 'paused' || value.status === 'canceled') &&
+    Number.isSafeInteger(value.revision) && Number.isSafeInteger(value.version) &&
     typeof value.closed === 'boolean' && isRoster(value.attendees) && isRoster(value.waitlist)
 }
 
-function post(data: object): RequestInit {
-  return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }
+export function json(method: string, body: object): RequestInit {
+  return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+}
+
+export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
+  // A stalled read must not hold up later invalidations indefinitely.
+  const timeout = AbortSignal.timeout(12_000)
+  const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout
+  let response: Response | undefined
+  let data: unknown
+  const failed = 'Seats couldn’t complete that request. Please try again.'
+  try {
+    response = await fetch(path, { cache: 'no-store', ...options, signal })
+    if (response.status === 204) return undefined as T
+    data = await response.json()
+  } catch {
+    if (response && !response.ok) throw new RequestError(failed, response.status)
+    throw new RequestError('No response from Seats. Check your connection and try again.')
+  }
+  if (!response.ok) {
+    const message = isObject(data) && typeof data.error === 'string' ? data.error : failed
+    throw new RequestError(message, response.status)
+  }
+  return data as T
 }
 
 // Every successful write returns a fresh, personalized snapshot. A signup wraps it in `event`.
 async function request(path: string, options: RequestInit): Promise<SeatEvent> {
-  let response: Response
-  let data: unknown
-  try {
-    response = await fetch(`/api/events${path}`, options)
-    data = await response.json()
-  } catch {
-    throw new RequestError('No response from Seats. Check your connection and reload the page.')
-  }
-  if (!response.ok) {
-    const message = isObject(data) && typeof data.error === 'string'
-      ? data.error : 'Seats couldn’t complete that request. Please try again.'
-    throw new RequestError(message, response.status)
-  }
+  const data = await api<unknown>(`/api/events${path}`, options)
   const event = isObject(data) && 'event' in data ? data.event : data
   if (!isEvent(event)) throw new RequestError('Couldn’t read the event. Please reload the page.')
   return event
 }
 
 export function createEvent(title: string, startsAt: string, capacity: number) {
-  return request('', post({ title, startsAt, capacity }))
+  return request('', json('POST', { title, startsAt, capacity }))
 }
 
+let sessionReady = false
+
 export function getEvent(id: string, signal?: AbortSignal) {
-  // Two fresh tabs must not receive different HttpOnly ownership cookies.
-  // Hold the origin-wide lock until the browser has received the first response.
+  // Only the first successful read can establish the HttpOnly ownership cookie.
+  // Coordinate fresh tabs without making every live update wait on other tabs.
   const load = () => request(`/${encodeURIComponent(id)}`, { signal })
-  return navigator.locks ? navigator.locks.request('seats:session', { signal }, load) : load()
+  if (sessionReady || !navigator.locks) return load()
+  return navigator.locks.request('seats:session', { signal }, async () => {
+    const event = await load()
+    sessionReady = true
+    return event
+  })
 }
 
 export function register(id: string, name: string, email: string) {
-  return request(`/${encodeURIComponent(id)}/registrations`, post({ name, email }))
+  return request(`/${encodeURIComponent(id)}/registrations`, json('POST', { name, email }))
 }
 
 export function withdraw(id: string, registrationId: string) {
