@@ -26,7 +26,7 @@ export function Invitations() {
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
 
-  // Use the same local cutoff timer as event starts. No one needs to write to
+  // Use the same cutoff timer as event starts. No one needs to write to
   // the database for a pending invitation to expire.
   let nextExpiry = issued?.expiresAt
   for (const invite of invitations ?? []) {
@@ -55,7 +55,7 @@ export function Invitations() {
       const link = await api<Link>(path, json('POST', { label }))
       setIssued(link)
       form.reset()
-      if (feed.state !== 'live') await feed.refresh(false)
+      if (feed.state !== 'live') await feed.refresh()
     } catch (err) {
       setError(privateError(err))
     } finally {
@@ -73,7 +73,7 @@ export function Invitations() {
       if (issued?.id === invitation.id) setIssued(undefined)
       setNotice(`Access revoked for ${invitation.label}.`)
       setConfirm(undefined)
-      if (feed.state !== 'live') await feed.refresh(false)
+      if (feed.state !== 'live') await feed.refresh()
     } catch (err) {
       setError(privateError(err))
     } finally {
@@ -141,7 +141,7 @@ export function Invitations() {
                     {invite.username && <p className="note">@{invite.username}</p>}
                     {invite.status === 'pending' && <p className="note">Expires {expiry.format(new Date(invite.expiresAt))}</p>}
                   </div>
-                  <span className={revocable ? 'current' : 'past'}>{status[invite.status]}</span>
+                  <span className={revocable ? 'current' : 'past'} role="status" aria-label={invite.label}>{status[invite.status]}</span>
                   {revocable && (
                     <button className="text-action" aria-expanded={selected} aria-describedby={`invite-${invite.id}`} disabled={pending}
                       onClick={() => { setConfirm(selected ? undefined : invite); setError(''); setNotice('') }}>

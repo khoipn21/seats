@@ -129,7 +129,7 @@ func (s *server) stream(w http.ResponseWriter, r *http.Request, key audience) {
 		case <-r.Context().Done():
 			return
 		case <-heartbeat.C:
-			frame = ": keep-alive\n\n"
+			frame = "event: heartbeat\ndata:\n\n"
 		case <-changes:
 			frame = changed
 		}

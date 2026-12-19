@@ -55,7 +55,7 @@ export function EventPage() {
   }
 
   const stream = id && !unavailable ? `/api/events/${encodeURIComponent(id)}/stream` : undefined
-  const live = useLive(stream, async () => {
+  const { state: live, refresh } = useLive(stream, async () => {
     try {
       apply(await getEvent(id))
     } catch (err) {
@@ -114,11 +114,7 @@ export function EventPage() {
       // A conflict or a lost response can leave the result uncertain. Reconcile
       // from the server without replaying the write or clearing the draft.
       if (err instanceof RequestError && (err.status === 0 || err.status === 404 || err.status === 409 || err.status >= 500)) {
-        try {
-          apply(await getEvent(event.id))
-        } catch {
-          message += ' Check the guest list before trying again.'
-        }
+        if (!await refresh()) message += ' Check the guest list before trying again.'
       }
       setError(message)
     } finally {

@@ -54,7 +54,7 @@ export function MyEvents() {
       ) : (
         <ol className="event-list">
           {events.map(event => (
-            <li key={event.id}>
+            <li key={event.id} aria-live="polite" aria-atomic="true">
               <a href={`/organizer/events/${encodeURIComponent(event.id)}`}>
                 <div className="event-title">
                   <h2 dir="auto">{event.title}</h2>
@@ -159,7 +159,7 @@ export function ManageEvent({ id }: { id: string }) {
     try {
       receive(await api<SeatEvent>(path, json('PATCH', fields)))
     } catch (err) {
-      if (err instanceof RequestError && err.status === 409) await feed.refresh(false)
+      if (err instanceof RequestError && err.status === 409) await feed.refresh()
       throw err
     }
   }
@@ -196,7 +196,7 @@ export function ManageEvent({ id }: { id: string }) {
       </div>
       {feed.error && <p role="alert">{feed.error}</p>}
       <div className="event-info">
-        <div className="event-summary">
+        <div className="event-summary" aria-live="polite" aria-atomic="true">
           <EventStatus event={event} />
           <span>{event.attendees.length} / {event.capacity} booked</span>
           <span>{event.waitlist.length} waiting</span>
