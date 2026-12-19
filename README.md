@@ -23,7 +23,7 @@ Two ordinary tabs share an HttpOnly cookie. **Sign up another guest** lets one b
 On the shared site, use a private invitation from the site owner. There’s no public organizer signup or default password. For a **local** installation, create its single site owner once from Bash. Choose a password of 12–72 bytes; this reads it without showing it or putting it in shell history.
 
 ```bash
-read -rsp 'Local owner password: ' password; echo
+IFS= read -rsp 'Local owner password: ' password; echo
 printf '%s\n' "$password" | docker compose exec -T app /app/seats create-owner studio
 unset password
 ```
@@ -63,7 +63,7 @@ The [Chrome test](web/test/booking.test.mjs) exercises an actual stale submissio
 
 ```bash
 npm --prefix web ci
-read -rsp 'Local organizer password: ' password; echo
+IFS= read -rsp 'Local organizer password: ' password; echo
 SEATS_E2E_USERNAME=studio SEATS_E2E_PASSWORD="$password" npm --prefix web test
 unset password
 ```
