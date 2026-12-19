@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: seats_test
+          POSTGRES_PASSWORD: seats_test
+        ports:
+          - "127.0.0.1:5432:5432"
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U seats_test -d seats_test"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Check Go formatting and vet
+        run: |
+          files=$(gofmt -l cmd internal)
+          if [ -n "$files" ]; then
+            printf 'Run gofmt on:\n%s\n' "$files"
+            exit 1
+          fi
+          go vet ./...
+      - name: Run race and PostgreSQL integration tests
+        env:
+          TEST_DATABASE_URL: postgres://seats_test:seats_test@127.0.0.1:5432/seats_test?sslmode=disable
+        run: go test -race ./...
+      - name: Build, typecheck and smoke-test Compose
+        shell: bash
+        env:
+          REVISION: ${{ github.sha }}
+        run: |
+          trap 'docker compose down' EXIT
+          docker compose up -d --build --wait --wait-timeout 90
+          base=http://127.0.0.1:8080
+          curl -fsS --max-time 5 --retry 15 --retry-delay 1 --retry-all-errors "$base/healthz" |
+            jq -e --arg sha "$REVISION" '.status == "ok" and .revision == $sha'
+          curl -fsS "$base/e/demo" | grep -i '<!doctype html>'
+          curl -fsS "$base/api/events/demo" | jq -e '.id == "demo" and .seatsLeft == 1'
+          npm --prefix web ci
+          npm --prefix web test
+
+  deploy:
+    needs: verify
+    if: github.event_name == 'push' && github.repository == 'khoipn21/seats' && github.ref == 'refs/heads/main'
+    permissions: {}
+    environment: production
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Request deployment of the verified revision
+        shell: bash
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -rf -- "$dir"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" >"$dir/key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" >"$dir/known_hosts"
+          unset DEPLOY_KEY DEPLOY_KNOWN_HOSTS
+          printf '%s\n' "$GITHUB_SHA" | ssh -T -F /dev/null -i "$dir/key" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 \
+            -o StrictHostKeyChecking=yes -o GlobalKnownHostsFile=/dev/null \
+            -o UserKnownHostsFile="$dir/known_hosts" "seats-deploy@$DEPLOY_HOST"

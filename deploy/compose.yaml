@@ -1,0 +1,39 @@
+name: seats
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: seats
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in /opt/seats/.env}
+      SEATS_PASSWORD: ${SEATS_PASSWORD:?Set SEATS_PASSWORD in /opt/seats/.env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./create-role.sql:/docker-entrypoint-initdb.d/create-role.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "seats", "-d", "seats"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  app:
+    image: seats:${REVISION:?Set REVISION}
+    pull_policy: never
+    restart: unless-stopped
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://seats:${SEATS_PASSWORD:?}@db:5432/seats?sslmode=disable
+      SECURE_COOKIES: "true"
+      REVISION: ${REVISION:?}
+    ports:
+      - "127.0.0.1:8234:8080"
+
+volumes:
+  pgdata:
