@@ -114,7 +114,8 @@ export function EventPage() {
       // A conflict or a lost response can leave the result uncertain. Reconcile
       // from the server without replaying the write or clearing the draft.
       if (err instanceof RequestError && (err.status === 0 || err.status === 404 || err.status === 409 || err.status >= 500)) {
-        if (!await refresh()) message += ' Check the guest list before trying again.'
+        refresh()
+        if (err.status === 0 || err.status >= 500) message += ' Check the guest list before trying again.'
       }
       setError(message)
     } finally {

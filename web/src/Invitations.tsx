@@ -55,7 +55,7 @@ export function Invitations() {
       const link = await api<Link>(path, json('POST', { label }))
       setIssued(link)
       form.reset()
-      if (feed.state !== 'live') await feed.refresh()
+      if (feed.state !== 'live') feed.refresh()
     } catch (err) {
       setError(privateError(err))
     } finally {
@@ -73,7 +73,7 @@ export function Invitations() {
       if (issued?.id === invitation.id) setIssued(undefined)
       setNotice(`Access revoked for ${invitation.label}.`)
       setConfirm(undefined)
-      if (feed.state !== 'live') await feed.refresh()
+      if (feed.state !== 'live') feed.refresh()
     } catch (err) {
       setError(privateError(err))
     } finally {

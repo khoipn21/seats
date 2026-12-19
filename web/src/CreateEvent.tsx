@@ -73,7 +73,7 @@ export function EventForm({ edit, save }: { edit?: Editor; save: (details: Event
         {!pending && (closed ? (
           <p role="alert">This event is closed. You can still copy your draft, but you can’t save it.</p>
         ) : stale ? (
-          <p role="alert">The event changed while you were editing. Your draft hasn’t been saved. Copy any changes you want to keep, then discard this draft and edit the latest details.</p>
+          <p role="alert">The event changed while you were editing. Copy any changes you want to keep, then discard this draft to check the latest details.</p>
         ) : error && <p role="alert">{error}</p>)}
         {edit ? (
           <div className="actions">

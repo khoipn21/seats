@@ -104,12 +104,31 @@ test('authenticated creation, guest profiles, live roster, promotion, draft pres
   const draftName = draft.getByLabel('Name', { exact: true })
   const draftEmail = draft.getByLabel('Email', { exact: true })
   await draftName.fill('Taylor')
-  await draftEmail.fill('taylor@example.test')
+  // A busy event may keep invalidating a slow read. Show the conflict and
+  // unlock the form before that read completes, then catch up with promotion.
+  const rosterURL = `${baseURL}/api/events/${eventId}`
+  const releaseRead = Promise.withResolvers()
+  await draft.route(rosterURL, async route => {
+    await releaseRead.promise
+    await route.continue()
+  }, { times: 1 })
+  await draftEmail.fill('alex@example.test')
 
   let secondNavigations = 0
   second.on('framenavigated', () => { secondNavigations += 1 })
   const secondURL = second.url()
-  await cancel(first)
+  try {
+    await Promise.all([
+      draft.waitForRequest(rosterURL, { timeout: 5000 }),
+      button(draft, 'Join waitlist').click(),
+    ])
+    await draft.getByRole('alert').filter({ hasText: /already registered/i }).waitFor({ timeout: 3000 })
+    assert.equal(await draftEmail.isEnabled(), true)
+    await draftEmail.fill('taylor@example.test')
+    await cancel(first)
+  } finally {
+    releaseRead.resolve()
+  }
   await text(second, 'Seat confirmed').waitFor()
   await text(second, 'Promoted from the waitlist.').waitFor()
   assert.equal(second.url(), secondURL)

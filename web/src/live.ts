@@ -8,47 +8,42 @@ export type LiveState = 'connecting' | 'live' | 'reconnecting'
 export function useLive(streamPath: string | undefined, read: () => Promise<void>, deadline?: string) {
   const [state, setState] = useState<LiveState>('connecting')
   const reload = useEffectEvent(read)
-  const check = useRef<(() => Promise<boolean>) | null>(null)
+  const check = useRef<(() => void) | null>(null)
 
   useEffect(() => {
     if (!streamPath) return
     const path = streamPath
     let active = true
-    let reading: Promise<boolean> | undefined
+    let reading = false
     let dirty = false
     let source: EventSource | undefined
     let received = false
     let connectionTimer: number | undefined
     let delay = 1000
 
-    // A write conflict and any signals during a read share one follow-up snapshot.
-    function reconcile() {
+    // Signals during a read share a follow-up snapshot. A foreground action
+    // must never wait for a busy event to become quiet before showing feedback.
+    async function reconcile() {
       dirty = true
-      return reading ??= drain()
-    }
-
-    async function drain() {
-      let success = false
+      if (reading) return
+      reading = true
       while (active && dirty) {
         dirty = false
         const stream = source
         try {
           await reload()
-          success = true
-          if (active && !dirty && received && stream === source && stream?.readyState === EventSource.OPEN) {
+          if (active && received && stream === source && stream?.readyState === EventSource.OPEN) {
             delay = 1000
             setState('live')
           }
         } catch {
           // The last signal may already have been delivered. A failed GET must
           // recover even when there are no more changes to wake this tab.
-          success = false
           if (active && dirty) setState('reconnecting')
           else if (active) reconnect()
         }
       }
-      reading = undefined
-      return success
+      reading = false
     }
 
     function disconnect() {
@@ -126,30 +121,24 @@ export function useLive(streamPath: string | undefined, read: () => Promise<void
 
   // Starts and expirations don't emit a change. If the server still reports
   // the same pending deadline, back off until a snapshot advances it.
-  const retrying = state === 'reconnecting'
   useEffect(() => {
-    if (!streamPath || !deadline || retrying) return
+    if (!streamPath || !deadline) return
     const cutoff = Date.parse(deadline) + 100
-    let active = true
     let delay = 1000
     let timer: number | undefined
-    async function schedule() {
+    function schedule() {
       const remaining = cutoff - serverNow()
       if (remaining > 0) {
         timer = window.setTimeout(schedule, Math.min(Math.ceil(remaining), 2_147_483_647))
         return
       }
-      await check.current?.()
-      if (!active) return
+      check.current?.()
       timer = window.setTimeout(schedule, delay)
       delay = Math.min(delay * 2, 30_000)
     }
-    void schedule()
-    return () => {
-      active = false
-      clearTimeout(timer)
-    }
-  }, [streamPath, deadline, retrying])
+    schedule()
+    return () => clearTimeout(timer)
+  }, [streamPath, deadline])
 
-  return { state, refresh: () => check.current?.() ?? Promise.resolve(false) }
+  return { state, refresh: () => check.current?.() }
 }

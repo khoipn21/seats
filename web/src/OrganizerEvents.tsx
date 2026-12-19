@@ -159,7 +159,7 @@ export function ManageEvent({ id }: { id: string }) {
     try {
       receive(await api<SeatEvent>(path, json('PATCH', fields)))
     } catch (err) {
-      if (err instanceof RequestError && err.status === 409) await feed.refresh()
+      if (err instanceof RequestError && (err.status === 409 || err.status === 0 || err.status >= 500)) feed.refresh()
       throw err
     }
   }
