@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { createEvent, type SeatEvent } from './api'
 import { privateError } from './Access'
+import { serverNow } from './clock'
 
 export type EventDetails = Pick<SeatEvent, 'title' | 'startsAt' | 'capacity'>
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
@@ -31,7 +32,7 @@ export function EventForm({ edit, save }: { edit?: Editor; save: (details: Event
     // Retain the original instant (including seconds and repeated local hours) on unrelated edits.
     const originalStart = edit && originalTime === local ? edit.initial.startsAt : undefined
     const start = new Date(originalStart ?? local)
-    if (!(start.getTime() > Date.now())) {
+    if (!(start.getTime() > serverNow())) {
       setError('Choose a date and time in the future.')
       return
     }
@@ -60,7 +61,7 @@ export function EventForm({ edit, save }: { edit?: Editor; save: (details: Event
         <label>Event title<input name="title" required pattern=".*\S.*" title="Enter an event title." defaultValue={edit?.initial.title} autoFocus={!!edit} /></label>
         <div>
           <div className="schedule">
-            <label>Date<input type="date" name="date" min={localMinute(new Date()).slice(0, 10)} max="9999-12-31" defaultValue={originalTime?.slice(0, 10)} aria-describedby="zone" required /></label>
+            <label>Date<input type="date" name="date" min={localMinute(new Date(serverNow())).slice(0, 10)} max="9999-12-31" defaultValue={originalTime?.slice(0, 10)} aria-describedby="zone" required /></label>
             <label>Start time<input type="time" name="time" defaultValue={originalTime?.slice(11)} aria-describedby="zone" required /></label>
           </div>
           <p className="note" id="zone">Time zone: {zone}</p>

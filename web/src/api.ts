@@ -1,3 +1,5 @@
+import { noteServerTime } from './clock'
+
 export type Guest = { name: string; registrationId?: string }
 
 export type SeatEvent = {
@@ -76,6 +78,7 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   const failed = 'Seats couldn’t complete that request. Please try again.'
   try {
     response = await fetch(path, init)
+    noteServerTime(response)
     if (response.status === 204) return undefined as T
     data = await response.json()
   } catch {
