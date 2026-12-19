@@ -50,6 +50,8 @@ func NewHandler(db *pgxpool.Pool, secureCookies bool, revision string) http.Hand
 
 	dist := os.DirFS("web/dist")
 	index := func(w http.ResponseWriter, r *http.Request) {
+		// Opt out of Cloudflare's automatic analytics script injection.
+		w.Header().Set("Cache-Control", "private, no-store, no-transform")
 		http.ServeFileFS(w, r, dist, "index.html")
 	}
 	mux.HandleFunc("GET /{$}", index)
