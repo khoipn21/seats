@@ -1,0 +1,26 @@
+# Local briefs and personal notes
+/[[]*[]]*.md
+/private/
+/plans/
+
+# Credentials and developer overrides
+.env
+.env.*
+*.pem
+*.key
+*.local
+
+# Build and test outputs
+/bin/
+/seats
+/web/node_modules/
+/web/dist/
+coverage.out
+*.test
+/test-results/
+/playwright-report/
+
+# Editor state
+.DS_Store
+.idea/
+.vscode/
