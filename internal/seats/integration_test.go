@@ -97,7 +97,11 @@ func TestFIFOPromotionAndRejoin(t *testing.T) {
 func TestBrowserOwnershipAndEventScopedEmail(t *testing.T) {
 	_, owner := setup(t)
 	path := owner.create(t)
+	original := owner.cookie.Value
 	res := owner.request("POST", path+"/registrations", `{"name":" Ada ","email":"  ADA@Example.COM "}`)
+	if len(res.Cookies()) != 1 || res.Cookies()[0].Value != original || res.Cookies()[0].MaxAge <= 0 {
+		t.Fatal("signup did not renew the existing browser's cancellation access")
+	}
 	ada := decode[signup](t, res, 201).check(t, "Ada", 0)
 	other := &browser{handler: owner.handler}
 	reject(t, other.join(path, "Bea"), 403)
@@ -117,7 +121,7 @@ func TestEventValidationAndCutoff(t *testing.T) {
 	db, owner := setup(t)
 	future := time.Now().UTC().Add(time.Hour).Format(time.RFC3339)
 	for _, tc := range []struct{ title, start, capacity string }{
-		{" ", future, "1"}, {strings.Repeat("界", 101), future, "1"},
+		{" ", future, "1"}, {"\u200b", future, "1"}, {strings.Repeat("界", 101), future, "1"},
 		{"Art", future, "0"}, {"Art", future, "1001"}, {"Art", future, "1.5"},
 		{"Art", "2000-01-01T00:00:00Z", "1"}, {"Art", strings.TrimSuffix(future, "Z"), "1"},
 	} {
@@ -127,6 +131,10 @@ func TestEventValidationAndCutoff(t *testing.T) {
 	}
 
 	path := owner.create(t)
+	reject(t, owner.request("POST", path+"/registrations", `{"name":"\u200b","email":"guest@example.org"}`), 400)
+	if get(t, owner, path).SeatsLeft != 1 {
+		t.Fatal("an invisible name took the last seat")
+	}
 	ada := decode[signup](t, owner.join(path, "Ada"), 201).check(t, "Ada", 0)
 	_, err := db.Exec(t.Context(), `UPDATE events SET starts_at = clock_timestamp() - interval '1 hour' WHERE id = $1`, strings.TrimPrefix(path, "/api/events/"))
 	if err != nil {
@@ -213,10 +221,12 @@ func (b *browser) create(t *testing.T) string {
 	if e.ID == "" || e.Title != "Art" || !e.StartsAt.Equal(start) || e.Closed || e.Capacity != 1 || e.SeatsLeft != 1 || !reflect.DeepEqual(e.Attendees, []guest{}) || !reflect.DeepEqual(e.Waitlist, []guest{}) {
 		t.Fatalf("unexpected new event: %+v", e)
 	}
+	path := "/api/events/" + e.ID
+	get(t, b, path)
 	if b.cookie == nil || !b.cookie.HttpOnly || b.cookie.Path != "/" || b.cookie.Domain != "" || b.cookie.SameSite != http.SameSiteLaxMode {
 		t.Fatal("expected host-only HttpOnly SameSite=Lax session at /")
 	}
-	return "/api/events/" + e.ID
+	return path
 }
 
 func get(t *testing.T, b *browser, path string) event {

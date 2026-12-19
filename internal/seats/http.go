@@ -115,20 +115,18 @@ func (s *server) token(r *http.Request) string {
 	return cookie.Value
 }
 
-// Establish ownership before joining, so a browser blocking cookies cannot
-// unknowingly register without retaining its cancellation capability.
-func (s *server) ensureToken(w http.ResponseWriter, r *http.Request) string {
-	if token := s.token(r); token != "" {
-		return token
+// The first event read establishes a cookie before a browser can join.
+// Renew the same token after signup so older bookings remain manageable.
+func (s *server) setToken(w http.ResponseWriter, token string) {
+	if token == "" {
+		var secret [32]byte
+		rand.Read(secret[:])
+		token = hex.EncodeToString(secret[:])
 	}
-	var secret [32]byte
-	rand.Read(secret[:])
-	token := hex.EncodeToString(secret[:])
 	http.SetCookie(w, &http.Cookie{
 		Name: s.cookieName, Value: token, Path: "/", MaxAge: 365 * 24 * 60 * 60,
 		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: s.secure,
 	})
-	return token
 }
 
 func ownerHash(token string) []byte {
@@ -164,16 +162,18 @@ func (s *server) create(w http.ResponseWriter, r *http.Request) {
 		storeError(w, err)
 		return
 	}
-	s.ensureToken(w, r)
 	writeJSON(w, http.StatusCreated, e)
 }
 
 func (s *server) show(w http.ResponseWriter, r *http.Request) {
-	owner := ownerHash(s.ensureToken(w, r))
-	e, err := readEvent(r.Context(), s.db, r.PathValue("id"), owner)
+	token := s.token(r)
+	e, err := readEvent(r.Context(), s.db, r.PathValue("id"), ownerHash(token))
 	if err != nil {
 		storeError(w, err)
 		return
+	}
+	if token == "" {
+		s.setToken(w, token)
 	}
 	writeJSON(w, http.StatusOK, e)
 }
@@ -206,6 +206,7 @@ func (s *server) join(w http.ResponseWriter, r *http.Request) {
 		storeError(w, err)
 		return
 	}
+	s.setToken(w, token)
 	writeJSON(w, http.StatusCreated, result)
 }
 

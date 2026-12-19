@@ -67,7 +67,10 @@ export function createEvent(title: string, startsAt: string, capacity: number) {
 }
 
 export function getEvent(id: string, signal?: AbortSignal) {
-  return request(`/${encodeURIComponent(id)}`, { signal })
+  // Two fresh tabs must not receive different HttpOnly ownership cookies.
+  // Hold the origin-wide lock until the browser has received the first response.
+  const load = () => request(`/${encodeURIComponent(id)}`, { signal })
+  return navigator.locks ? navigator.locks.request('seats:session', { signal }, load) : load()
 }
 
 export function register(id: string, name: string, email: string) {

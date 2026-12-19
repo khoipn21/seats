@@ -37,7 +37,13 @@ func readJSON(w http.ResponseWriter, r *http.Request, input any) bool {
 }
 
 func validText(value string, limit int) bool {
-	return value != "" && utf8.RuneCountInString(value) <= limit && strings.IndexFunc(value, unicode.IsControl) < 0
+	if utf8.RuneCountInString(value) > limit || strings.IndexFunc(value, unicode.IsControl) >= 0 {
+		return false
+	}
+	// Format characters and combining marks may accompany a name, not replace it.
+	return strings.IndexFunc(value, func(r rune) bool {
+		return unicode.In(r, unicode.L, unicode.N, unicode.P, unicode.S)
+	}) >= 0
 }
 
 // time.Parse accepts a single-digit hour, a decimal comma and out-of-range zone offsets.
