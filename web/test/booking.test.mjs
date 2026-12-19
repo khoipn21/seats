@@ -110,12 +110,15 @@ test('authenticated creation, guest profiles, live roster, promotion, draft pres
   second.on('framenavigated', () => { secondNavigations += 1 })
   const secondURL = second.url()
   await cancel(first)
-  await text(second, 'Sam · Seat confirmed').waitFor()
+  await text(second, 'Seat confirmed').waitFor()
+  await text(second, 'Promoted from the waitlist.').waitFor()
   assert.equal(second.url(), secondURL)
   assert.equal(secondNavigations, 0, 'promotion should not navigate or reload the guest page')
   assert.equal(await draftName.inputValue(), 'Taylor')
   assert.equal(await draftEmail.inputValue(), 'taylor@example.test')
-  await owner.getByText('Going (1)', { exact: true }).waitFor()
+  await text(owner, 'Waitlist (0)').waitFor()
+  await text(owner, 'Alex').waitFor({ state: 'hidden' })
+  await text(owner, 'Sam').waitFor()
 
   await cancel(second)
   await text(second, '1 seat left out of 1').waitFor()
@@ -140,6 +143,7 @@ test('authenticated creation, guest profiles, live roster, promotion, draft pres
   await owner.getByText('Riley', { exact: true }).waitFor()
 
   await draftContext.setOffline(false)
+  await text(draft, 'Live').waitFor()
   await text(draft, 'Waitlist (1)').waitFor()
   const draftWaitlist = draft.locator('section').filter({
     has: draft.getByRole('heading', { name: 'Waitlist (1)', exact: true }),
