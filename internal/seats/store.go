@@ -24,10 +24,13 @@ var eventSchema string
 //go:embed migrations/004_event_content.sql
 var contentSchema string
 
+//go:embed migrations/005_event_directory.sql
+var directorySchema string
+
 // Migrate initializes the schema and demo together, safely across repeated starts.
 func Migrate(ctx context.Context, db *pgxpool.Pool) error {
 	return writeTx(ctx, db, func(tx pgx.Tx) error {
-		for _, migration := range [...]string{bootstrap, organizerSchema, eventSchema, contentSchema} {
+		for _, migration := range [...]string{bootstrap, organizerSchema, eventSchema, contentSchema, directorySchema} {
 			if _, err := tx.Exec(ctx, migration); err != nil {
 				return err
 			}
@@ -60,6 +63,7 @@ type event struct {
 	Revision  int64     `json:"revision"`
 	Version   int64     `json:"version"`
 	Closed    bool      `json:"closed"`
+	Listed    bool      `json:"listed"`
 	Attendees []guest   `json:"attendees"`
 	Waitlist  []guest   `json:"waitlist"`
 
@@ -87,7 +91,7 @@ type queryer interface {
 // Send the document on the first row only, even for an unbounded waitlist.
 func readEvent(ctx context.Context, db queryer, id string, owner []byte, organizerID *int64) (event, error) {
 	rows, err := db.Query(ctx, `
-		SELECT e.title, e.starts_at, e.capacity, e.status, e.revision, e.version,
+		SELECT e.title, e.starts_at, e.capacity, e.status, e.revision, e.version, e.listed,
 		       e.starts_at <= statement_timestamp() OR e.status = 'canceled',
 		       CASE WHEN row_number() OVER (ORDER BY r.id) = 1 THEN e.description END, e.thumbnail,
 		       COALESCE(r.name, ''), CASE WHEN r.owner_hash = $2 THEN r.id::text ELSE '' END
@@ -104,7 +108,7 @@ func readEvent(ctx context.Context, db queryer, id string, owner []byte, organiz
 	for rows.Next() {
 		var g guest
 		if err := rows.Scan(&e.Title, &e.StartsAt, &e.Capacity, &e.Status, &e.Revision, &e.Version,
-			&e.Closed, &description, &e.Thumbnail, &g.Name, &g.RegistrationID); err != nil {
+			&e.Listed, &e.Closed, &description, &e.Thumbnail, &g.Name, &g.RegistrationID); err != nil {
 			return event{}, err
 		}
 		if description != nil {
@@ -140,11 +144,11 @@ func lockEvent(ctx context.Context, tx pgx.Tx, id string, organizerID *int64) (l
 	var current lockedEvent
 	err := tx.QueryRow(ctx, `
 		SELECT COALESCE(organizer_id, 0), status, version, title, starts_at, capacity,
-		       CASE WHEN $2::bigint IS NOT NULL THEN description END, thumbnail
+		       CASE WHEN $2::bigint IS NOT NULL THEN description END, thumbnail, listed
 		FROM events WHERE id = $1 AND ($2::bigint IS NULL OR organizer_id = $2)
 		FOR UPDATE`, id, organizerID).Scan(
 		&current.organizerID, &current.status, &current.version, &current.title, &current.start, &current.capacity,
-		(*[]byte)(&current.description), &current.thumbnail)
+		(*[]byte)(&current.description), &current.thumbnail, &current.listed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return lockedEvent{}, errEvent
 	}
@@ -190,7 +194,7 @@ func (s *server) changeRegistration(ctx context.Context, id string, owner []byte
 	if err != nil {
 		return event{}, err
 	}
-	s.updates.eventChanged(id, organizerID)
+	s.updates.eventChanged(id, organizerID, e.Listed && e.Status == "open")
 	return e, nil
 }
 

@@ -237,7 +237,7 @@ func (b *browser) create(t *testing.T) string {
 	start := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
 	body := fmt.Sprintf(`{"title":" Art ","startsAt":%q,"capacity":1}`, start.Format(time.RFC3339))
 	e := decode[event](t, b.request("POST", "/api/events", body), 201)
-	if e.ID == "" || e.Title != "Art" || !e.StartsAt.Equal(start) || e.Status != "open" || e.Revision != 1 || e.Version != 1 || e.Closed {
+	if e.ID == "" || e.Title != "Art" || !e.StartsAt.Equal(start) || e.Status != "open" || e.Revision != 1 || e.Version != 1 || e.Closed || e.Listed {
 		t.Fatalf("unexpected new event: %+v", e)
 	}
 	roster(t, e, 1)
@@ -278,6 +278,7 @@ type event struct {
 	StartsAt            time.Time
 	Capacity, SeatsLeft int
 	Closed              bool
+	Listed              bool
 	Status              string
 	Revision, Version   int
 	Attendees, Waitlist []guest

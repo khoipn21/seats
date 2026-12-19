@@ -36,7 +36,7 @@ func TestUnauthorizedAndCrossTenantAccess(t *testing.T) {
 	}
 
 	ownPath := organizer.create(t)
-	events := decode[organizerEvents](t, organizer.request("GET", "/api/organizer/events", ""), 200).Events
+	events := decode[eventSummaries](t, organizer.request("GET", "/api/organizer/events", ""), 200).Events
 	if len(events) != 1 || "/api/events/"+events[0].ID != ownPath {
 		t.Fatal("the organizer dashboard should contain only its own event")
 	}
@@ -63,7 +63,7 @@ func TestStaleOrganizerPageAfterAccountChange(t *testing.T) {
 
 	// Reloading under the new account must still work, with only its original event.
 	displayed = next.Username
-	events := decode[organizerEvents](t, b.request("GET", "/api/organizer/events", ""), 200).Events
+	events := decode[eventSummaries](t, b.request("GET", "/api/organizer/events", ""), 200).Events
 	if len(events) != 1 || "/api/events/"+events[0].ID != path {
 		t.Fatal("a stale page created an event under the new account")
 	}
@@ -224,7 +224,7 @@ func TestLegacyEventRemainsPublicAndGuestManageable(t *testing.T) {
 
 	owner := bootstrapOwner(t, db)
 	reject(t, owner.request("GET", managementPath(path), ""), 404)
-	events := decode[organizerEvents](t, owner.request("GET", "/api/organizer/events", ""), 200).Events
+	events := decode[eventSummaries](t, owner.request("GET", "/api/organizer/events", ""), 200).Events
 	if len(events) != 1 || events[0].ID != "demo" {
 		t.Fatal("owner bootstrap should adopt only the seeded demo")
 	}
@@ -240,12 +240,12 @@ type session struct{ Username, Role string }
 type credentials struct{ Username, Password string }
 type invitation struct{ ID, Token, ExpiresAt string }
 
-type organizerEvents struct {
+type eventSummaries struct {
 	Events []struct {
-		ID, Title, StartsAt, Status  string
-		Thumbnail                    string
+		ID, Title, Thumbnail, Status string
+		StartsAt                     time.Time
 		Capacity, Confirmed, Waiting int
-		Closed                       bool
+		Closed, Listed               bool
 	}
 }
 

@@ -8,20 +8,22 @@ import { api, bindOrganizer, errorMessage } from './api'
 import { Access, accountChanges, SignOut, type Session } from './Access'
 import { Poster } from './EventContent'
 import { CreateEvent } from './CreateEvent'
+import { EventDirectory } from './EventDirectory'
 import { EventPage } from './EventPage'
 import { MyEvents, ManageEvent } from './OrganizerEvents'
 import { Invitations } from './Invitations'
 
-if (location.pathname === '/') history.replaceState(null, '', '/e/demo')
 const path = location.pathname
-const guest = path.startsWith('/e/')
+const home = path === '/'
+const eventPage = path.startsWith('/e/')
+const guest = home || eventPage
 const invite = path === '/organizer/invite'
 const managing = path.match(/^\/organizer\/events\/([a-zA-Z0-9_-]+)$/)
 
 function Header({ session }: { session?: Session | null }) {
   const signedIn = guest ? null : session
   return (
-    <header className={signedIn ? 'host-header' : undefined}>
+    <header className={signedIn ? 'host-header' : eventPage ? 'event-header' : undefined}>
       <a className="wordmark" href="/"><img src={chair} alt="" />Seats</a>
       {signedIn ? (
         <>
@@ -34,9 +36,12 @@ function Header({ session }: { session?: Session | null }) {
           <SignOut username={signedIn.username} />
         </>
       ) : guest || invite ? (
-        <a href="/organizer">{session ? 'My events' : 'Organizer sign in'}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7" /></svg></a>
+        <nav className="guest-nav" aria-label="Guest">
+          {eventPage && <a href="/">All events</a>}
+          <a href="/organizer">{session ? 'My events' : 'Organizer sign in'}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13" /></svg></a>
+        </nav>
       ) : (
-        <a href="/e/demo">View demo<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13" /></svg></a>
+        <a href="/">All events<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13" /></svg></a>
       )}
     </header>
   )
@@ -116,7 +121,7 @@ function App() {
   return (
     <>
       <Header session={session} />
-      {guest ? <EventPage /> : <Organizer session={session} error={error} />}
+      {home ? <EventDirectory /> : eventPage ? <EventPage /> : <Organizer session={session} error={error} />}
     </>
   )
 }

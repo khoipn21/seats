@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { api, eventWrite, readEvent, RequestError, type EventDetails, type SeatEvent } from './api'
+import { api, eventWrite, readEvent, RequestError, type EventDetails, type EventSummary, type SeatEvent } from './api'
 import { privateError } from './Access'
 import { CopyLink } from './CopyLink'
 import { EventForm, type EventDraft } from './CreateEvent'
@@ -14,11 +14,6 @@ const schedule = new Intl.DateTimeFormat('en-US', {
   hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
 })
 
-type Summary = Pick<SeatEvent, 'id' | 'title' | 'thumbnail' | 'startsAt' | 'capacity' | 'status' | 'closed'> & {
-  confirmed: number
-  waiting: number
-}
-
 function EventStatus({ event }: { event: Pick<SeatEvent, 'status' | 'closed'> }) {
   if (event.status === 'canceled') return <strong className="danger">Canceled</strong>
   if (event.closed) return <strong className="past">Started</strong>
@@ -26,10 +21,10 @@ function EventStatus({ event }: { event: Pick<SeatEvent, 'status' | 'closed'> })
 }
 
 export function MyEvents() {
-  const [events, setEvents] = useState<Summary[]>()
+  const [events, setEvents] = useState<EventSummary[]>()
   // The dashboard query orders upcoming events by start time.
   const next = events?.find(event => !event.closed)?.startsAt
-  const feed = useOrganizerStream<{ events: Summary[] }>(eventsPath, data => setEvents(data.events), next)
+  const feed = useOrganizerStream<{ events: EventSummary[] }>(eventsPath, data => setEvents(data.events), next)
 
   return (
     <>
@@ -62,6 +57,7 @@ export function MyEvents() {
                   <div>
                     <h2 dir="auto">{event.title}</h2>
                     <time dateTime={event.startsAt}>{schedule.format(new Date(event.startsAt))}</time>
+                    {!event.closed && !event.listed && <span className="note">Link only</span>}
                   </div>
                 </div>
                 <div className="headcount">
@@ -88,7 +84,7 @@ function EventControls({ event, change }: { event: SeatEvent; change: (fields: C
   const [pending, setPending] = useState<SeatEvent['status']>()
   const [error, setError] = useState('')
   const [saved, setSaved] = useState(false)
-  const { id, title, startsAt, capacity, version, description, thumbnail } = event
+  const { id, title, startsAt, capacity, version, description, thumbnail, listed } = event
 
   async function setStatus(status: SeatEvent['status']) {
     if (pending) return
@@ -130,7 +126,7 @@ function EventControls({ event, change }: { event: SeatEvent; change: (fields: C
       ) : (
         <div className="actions">
           <button className="secondary" disabled={!!pending} onClick={() => {
-            setError(''); setSaved(false); setDraft({ id, title, startsAt, capacity, version, description, thumbnail })
+            setError(''); setSaved(false); setDraft({ id, title, startsAt, capacity, version, description, thumbnail, listed })
           }}>Edit details</button>
           <button className="secondary" disabled={!!pending} onClick={() => void setStatus(paused ? 'open' : 'paused')}>
             {pending === 'open' ? 'Reopening…' : pending === 'paused' ? 'Pausing…' : paused ? 'Reopen signups' : 'Pause signups'}
@@ -204,6 +200,7 @@ export function ManageEvent({ id }: { id: string }) {
       <div className="event-info">
         <div className="event-summary" aria-live="polite" aria-atomic="true">
           <EventStatus event={event} />
+          {!event.closed && <span>{event.listed ? (event.status === 'paused' ? 'Hidden while paused' : 'Published') : 'Link only'}</span>}
           <span>{event.attendees.length} / {event.capacity} booked</span>
           <span>{event.waitlist.length} waiting</span>
           <LiveStatus state={feed.state} />

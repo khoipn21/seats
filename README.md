@@ -1,8 +1,8 @@
 # Seats
 
-Organizers share a signup link. Guests reserve a seat or join a numbered waitlist without an account. When someone cancels, the next guest sees their promotion on the open page.
+Browse upcoming events, reserve a seat or join a numbered waitlist without an account. When someone cancels, the next guest sees their promotion on the open page.
 
-[Live demo](https://seats.khoipn.com/e/demo) · [Event with a custom thumbnail](https://seats.khoipn.com/e/DOYOTCDRJZXMTSXGYGTF7TSRR2) · [Run locally](#run-locally) · [Source code](https://github.com/khoipn21/seats) · [Test results](#what-i-tested-and-why) · [AI usage](#ai-usage)
+[Upcoming events](https://seats.khoipn.com/) · [Sunday Sketch Club](https://seats.khoipn.com/e/demo) · [Botanical Sun Prints](https://seats.khoipn.com/e/DOYOTCDRJZXMTSXGYGTF7TSRR2) · [Run locally](#run-locally) · [Source code](https://github.com/khoipn21/seats) · [Test results](#what-i-tested-and-why) · [AI usage](#ai-usage)
 
 ## Part 1: Written answers
 
@@ -36,7 +36,7 @@ From the repository root, with Docker Compose installed:
 docker compose up --build -d --wait
 ```
 
-Open [localhost:8080](http://localhost:8080) for the seeded event. A fresh database starts with five guests and one open seat. The seed runs once, so restarting keeps changes. Stop with `docker compose down` to keep the data.
+Open [localhost:8080](http://localhost:8080) to browse published events in start-time order. Select **Register** or **Join waitlist** to open an event and enter your details. A fresh database starts with Sunday Sketch Club, five guests and one open seat. The seed runs once, so restarting keeps changes. Stop with `docker compose down` to keep the data.
 
 ### Watch the last seat change hands
 
@@ -61,6 +61,7 @@ unset password
 Sign in as `studio` at [Organizer sign in](http://localhost:8080/organizer). The command won’t overwrite an owner. It assigns the seeded demo only; existing unowned events stay available by their original links.
 
 - **My events → New event** asks for a title, a future date and time, and capacity. **Copy link** shares the guest page, where anyone with the link can see event details, seats left, confirmed guests and the numbered waitlist.
+- **Publish on homepage** is checked for new events. Uncheck it to share an event by link only. The homepage shows published events until they start, including full events accepting waitlist entries. Pausing hides an event until you reopen signups. Canceling removes it from the list.
 - Open an event to edit details, pause or reopen signups, or cancel the event permanently. Pausing still allows withdrawals and promotion. Cancellation keeps a read-only roster.
 - **Invitations** is for the site owner. Create and copy a one-use link, then share it privately. It expires in seven days. Revoking access disables a pending link or signs the organizer out and prevents future sign-in. Each organizer, including the site owner, manages only their own events.
 
@@ -75,7 +76,7 @@ The image and description publish with the rest of the event. Guests with the pa
 
 ### Assumptions
 
-- Guests don't need an account. The roster shows display names, never email addresses. Only the site owner and invited organizers can create events. Sharing a guest link never grants management access.
+- Guests don't need an account. The homepage shows availability, not a roster. Anyone who opens an event can see display names, never email addresses. Unlisting removes the event from the homepage but does not revoke its link. Only the site owner and invited organizers can create events.
 - One active signup per trimmed, lowercased email per event. Seats stores an event-specific digest instead of the address. It detects duplicates but doesn't verify identity. Someone with the database could still check guesses against a digest.
 - Capacity is 1–1,000. An increase promotes guests in order. A decrease can’t displace anyone confirmed. Times are entered and shown locally, stored as instants, and enforced by the server. At the start, signups, withdrawals and organizer changes close.
 - First come, first served means the order the database accepts signups, not browser click time. Leaving the waitlist renumbers it without changing anyone's seat. Rejoining puts you last.

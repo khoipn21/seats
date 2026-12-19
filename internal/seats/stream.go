@@ -11,7 +11,8 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Public event links and private organizer views have separate audiences.
+// The zero value is the public directory. Event links have a nonempty ID
+// and private organizer views have a positive organizer ID.
 type audience struct {
 	eventID     string
 	organizerID int64
@@ -60,11 +61,18 @@ func (h *updateHub) organizerChanged(id int64) {
 	h.notify(audience{organizerID: id})
 }
 
-func (h *updateHub) eventChanged(id string, organizerID int64) {
+func (h *updateHub) eventChanged(id string, organizerID int64, directoryChanged bool) {
 	h.notify(audience{eventID: id})
+	if directoryChanged {
+		h.notify(audience{})
+	}
 	if organizerID != 0 { // Historical events may have no organizer.
 		h.organizerChanged(organizerID)
 	}
+}
+
+func (s *server) directoryStream(w http.ResponseWriter, r *http.Request) {
+	s.stream(w, r, audience{})
 }
 
 func (s *server) eventStream(w http.ResponseWriter, r *http.Request) {
@@ -96,7 +104,7 @@ func (s *server) organizerStream(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) stream(w http.ResponseWriter, r *http.Request, key audience) {
 	w.Header().Set("Content-Type", "text/event-stream")
-	w.Header().Set("Cache-Control", "no-cache, no-transform")
+	w.Header().Set("Cache-Control", "private, no-store, no-transform")
 	w.Header().Set("X-Accel-Buffering", "no")
 	if r.Method == http.MethodHead {
 		return
