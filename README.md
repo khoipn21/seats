@@ -8,7 +8,7 @@ Create an event, share one link, and let guests reserve a seat or join the waitl
 docker compose up --build -d --wait
 ```
 
-Open [localhost:8080](http://localhost:8080) and choose **View demo**. A fresh database starts with five guests and one open seat. The sample is seeded only once; if it's full or past its start time, create a fresh event. Stop with `docker compose down` to keep your data.
+Open [localhost:8080](http://localhost:8080) and choose **View demo**. On first start, give the app a moment to initialize its database. A fresh database starts with five guests and one open seat. The sample is seeded only once; if it's full or past its start time, create a fresh event. Stop with `docker compose down` to keep your data.
 
 ## Try the last seat
 
