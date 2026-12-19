@@ -106,10 +106,16 @@ func (s *server) thumbnail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer body.Close()
+	writeThumbnail(w, etag, body)
+}
+
+func writeThumbnail(w http.ResponseWriter, etag string, body io.Reader) {
 	w.Header().Set("ETag", etag)
 	w.Header().Set("Cache-Control", "private, no-cache")
 	w.Header().Set("Content-Type", "image/jpeg")
 	if _, err := io.Copy(w, body); err != nil {
-		log.Printf("thumbnail stream failed (%T)", err)
+		// Finishing with a normal 200 would let a cache revalidate a partial
+		// image with this key's ETag on the next directory visit.
+		panic(http.ErrAbortHandler)
 	}
 }
