@@ -11,7 +11,7 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-func (s *server) createInvitation(w http.ResponseWriter, r *http.Request) {
+func (s *server) createInvitation(w http.ResponseWriter, r *http.Request, ownerID int64) {
 	var input struct {
 		Label string `json:"label"`
 	}
@@ -36,10 +36,11 @@ func (s *server) createInvitation(w http.ResponseWriter, r *http.Request) {
 		storeError(w, err)
 		return
 	}
+	s.updates.organizerChanged(ownerID)
 	writeJSON(w, http.StatusCreated, result)
 }
 
-func (s *server) listInvitations(w http.ResponseWriter, r *http.Request) {
+func (s *server) listInvitations(w http.ResponseWriter, r *http.Request, _ int64) {
 	type invitation struct {
 		ID        string    `json:"id"`
 		Label     string    `json:"label"`
@@ -89,10 +90,12 @@ func (s *server) redeemInvitation(w http.ResponseWriter, r *http.Request) {
 	// Reject unusable tokens before bcrypt without holding a pool connection
 	// while hashing. The conditional UPDATE below is the actual one-time claim.
 	ctx := r.Context()
-	var id int64
-	err := s.db.QueryRow(ctx, `SELECT id FROM invitations WHERE token_hash = $1
-		AND organizer_id IS NULL AND revoked_at IS NULL AND expires_at > statement_timestamp()`,
-		ownerHash(input.Token)).Scan(&id)
+	var id, ownerID int64
+	err := s.db.QueryRow(ctx, `
+		SELECT id, (SELECT id FROM organizers WHERE role = 'owner')
+		FROM invitations WHERE token_hash = $1 AND organizer_id IS NULL
+		AND revoked_at IS NULL AND expires_at > statement_timestamp()`,
+		ownerHash(input.Token)).Scan(&id, &ownerID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		problem(w, http.StatusConflict, errInvitationUnavailable.Error())
 		return
@@ -125,6 +128,7 @@ func (s *server) redeemInvitation(w http.ResponseWriter, r *http.Request) {
 	})
 	switch err {
 	case nil:
+		s.updates.organizerChanged(ownerID)
 		s.setSession(w, token)
 		writeJSON(w, http.StatusCreated, actor)
 	case errInvitationUnavailable, errUsernameTaken:
@@ -134,7 +138,7 @@ func (s *server) redeemInvitation(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *server) revokeInvitation(w http.ResponseWriter, r *http.Request) {
+func (s *server) revokeInvitation(w http.ResponseWriter, r *http.Request, ownerID int64) {
 	raw := r.PathValue("id")
 	id, err := strconv.ParseInt(raw, 10, 64)
 	if err != nil || id <= 0 || strconv.FormatInt(id, 10) != raw {
@@ -179,6 +183,7 @@ func (s *server) revokeInvitation(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		storeError(w, err)
 	default:
+		s.updates.organizerChanged(ownerID)
 		if organizerID != 0 {
 			s.updates.organizerChanged(organizerID)
 		}

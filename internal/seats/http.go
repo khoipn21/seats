@@ -2,9 +2,7 @@ package seats
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"log"
 	"net/http"
@@ -140,9 +138,7 @@ func (s *server) token(r *http.Request) string {
 // Renew the same token after signup so older bookings remain manageable.
 func (s *server) setToken(w http.ResponseWriter, token string) {
 	if token == "" {
-		var secret [32]byte
-		rand.Read(secret[:])
-		token = hex.EncodeToString(secret[:])
+		token = accountToken()
 	}
 	http.SetCookie(w, &http.Cookie{
 		Name: s.cookieName, Value: token, Path: "/", MaxAge: 365 * 24 * 60 * 60,

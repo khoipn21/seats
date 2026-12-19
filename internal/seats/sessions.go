@@ -98,7 +98,7 @@ func (s *server) requireOrganizer(w http.ResponseWriter, r *http.Request) (organ
 	return actor, true
 }
 
-func (s *server) ownerOnly(next http.HandlerFunc) http.HandlerFunc {
+func (s *server) ownerOnly(next func(http.ResponseWriter, *http.Request, int64)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		actor, ok := s.requireOrganizer(w, r)
 		if !ok {
@@ -108,7 +108,7 @@ func (s *server) ownerOnly(next http.HandlerFunc) http.HandlerFunc {
 			problem(w, http.StatusForbidden, "Only the site owner can manage invitations.")
 			return
 		}
-		next(w, r)
+		next(w, r, actor.ID)
 	}
 }
 
