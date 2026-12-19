@@ -63,19 +63,20 @@ export function EventPage() {
   useEffect(() => {
     if (!snapshot || snapshot.closed || pending) return
     const delay = Date.parse(snapshot.startsAt) - Date.now()
-    if (delay <= 0) return
+    // A response can cross the cutoff in transit. Recheck once if already past it,
+    // but don't start a request loop when the device clock is ahead of the server.
     const controller = new AbortController()
     const timer = window.setTimeout(async () => {
       try {
         const next = await getEvent(snapshot.id, controller.signal)
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && (next.closed || delay > 0)) {
           setEvent(current => current === snapshot ? next : current)
           if (next.closed) setCancelId(undefined)
         }
       } catch (err) {
         if (!controller.signal.aborted) setError(errorMessage(err))
       }
-    }, Math.min(delay + 100, 2_147_483_647))
+    }, Math.max(0, Math.min(delay + 100, 2_147_483_647)))
     return () => { clearTimeout(timer); controller.abort() }
   }, [snapshot, pending])
 
@@ -158,7 +159,10 @@ export function EventPage() {
               <h2>Your {owned.length === 1 ? 'registration' : 'registrations'}</h2>
               {owned.map(({ id, name, position }) => (
                 <div className="registration" key={id}>
-                  <p id={`guest-${id}`}><bdi>{name}</bdi> · <strong>{position ? `Waitlist #${position}` : 'Seat confirmed'}</strong></p>
+                  <p id={`guest-${id}`}>
+                    <bdi>{name}</bdi> · <strong>{position ? `Waitlist #${position}` : 'Seat confirmed'}</strong>
+                    {owned.length > 1 && <small> · Booking #{id}</small>}
+                  </p>
                   {!event.closed && !adding && (
                     <button className="text-action" disabled={pending} aria-expanded={cancelId === id}
                       aria-describedby={`guest-${id}`}
@@ -169,6 +173,7 @@ export function EventPage() {
                   {cancelId === id && (
                     <div className="confirm">
                       <p className="note">
+                        {owned.length > 1 && `Cancel booking #${id} for ${name}? `}
                         {position ? 'Leaving also releases any seat you’ve just been given. ' : 'You’ll lose this seat. '}
                         If you sign up again, you’ll go to the end of the line.
                       </p>
