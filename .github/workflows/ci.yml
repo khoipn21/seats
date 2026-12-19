@@ -52,15 +52,21 @@ jobs:
         env:
           REVISION: ${{ github.sha }}
         run: |
-          trap 'docker compose down' EXIT
+          trap 'docker compose down --volumes' EXIT
           docker compose up -d --build --wait --wait-timeout 90
           base=http://127.0.0.1:8080
           curl -fsS --max-time 5 --retry 15 --retry-delay 1 --retry-all-errors "$base/healthz" |
             jq -e --arg sha "$REVISION" '.status == "ok" and .revision == $sha'
           curl -fsS "$base/e/demo" | grep -i '<!doctype html>'
           curl -fsS "$base/api/events/demo" | jq -e '.id == "demo" and .seatsLeft == 1'
+          fixture_username="e2e_$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"
+          fixture_password="$(od -An -N24 -tx1 /dev/urandom | tr -d ' \n')"
+          printf '%s\n' "$fixture_password" |
+            docker compose exec -T app /app/seats create-owner "$fixture_username"
           npm --prefix web ci
-          npm --prefix web test
+          SEATS_E2E_USERNAME="$fixture_username" \
+          SEATS_E2E_PASSWORD="$fixture_password" \
+            npm --prefix web test
 
   deploy:
     needs: verify
