@@ -22,15 +22,8 @@ import (
 	"github.com/khoipn21/seats/internal/seats"
 )
 
-func TestConcurrentLastSeat(t *testing.T) {
-	db, a := setup(t)
-	path := a.create(t)
-	b := &browser{handler: a.handler}
-	get(t, b, path)
-	if b.cookie == nil || b.cookie.Value == a.cookie.Value {
-		t.Fatal("GET did not establish a separate browser session")
-	}
-
+func concurrentHandler(t *testing.T, db *pgxpool.Pool) http.Handler {
+	t.Helper()
 	// Hold each request at checkout until both have a real connection. A
 	// goroutine start signal alone could let one request reuse the other's.
 	cfg := db.Config()
@@ -53,7 +46,18 @@ func TestConcurrentLastSeat(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	a.handler = seats.NewHandler(pool, false, "test")
+	return seats.NewHandler(pool, false, "test")
+}
+
+func TestConcurrentLastSeat(t *testing.T) {
+	db, owner := setup(t)
+	path := owner.create(t)
+	a, b := owner.newGuest(t, path), owner.newGuest(t, path)
+	if b.cookie.Value == a.cookie.Value {
+		t.Fatal("GET did not establish a separate browser session")
+	}
+
+	a.handler = concurrentHandler(t, db)
 	b.handler = a.handler
 
 	var first, second *http.Response
@@ -71,50 +75,53 @@ func TestConcurrentLastSeat(t *testing.T) {
 	}
 	confirmed := winner.check(t, winnerName, 0)
 	waiting := runnerUp.check(t, runnerUpName, 1)
-	roster(t, winner.Event, confirmed)
-	roster(t, runnerUp.Event, guest{"name": winnerName}, waiting)
-	roster(t, get(t, a, path), confirmed, guest{"name": runnerUpName})
-	roster(t, get(t, b, path), guest{"name": winnerName}, waiting)
+	roster(t, winner.Event, 1, confirmed)
+	roster(t, runnerUp.Event, 1, guest{"name": winnerName}, waiting)
+	roster(t, get(t, a, path), 1, confirmed, guest{"name": runnerUpName})
+	roster(t, get(t, b, path), 1, guest{"name": winnerName}, waiting)
 }
 
 func TestFIFOPromotionAndRejoin(t *testing.T) {
 	_, owner := setup(t)
 	path := owner.create(t)
-	a := decode[signup](t, owner.join(path, "Ada"), 201).check(t, "Ada", 0)
-	b := decode[signup](t, owner.join(path, "Bea"), 201).check(t, "Bea", 1)
-	c := decode[signup](t, owner.join(path, "Cam"), 201).check(t, "Cam", 2)
-	roster(t, get(t, owner, path), a, b, c)
+	guestBrowser := owner.newGuest(t, path)
+	a := decode[signup](t, guestBrowser.join(path, "Ada"), 201).check(t, "Ada", 0)
+	b := decode[signup](t, guestBrowser.join(path, "Bea"), 201).check(t, "Bea", 1)
+	c := decode[signup](t, guestBrowser.join(path, "Cam"), 201).check(t, "Cam", 2)
+	roster(t, get(t, guestBrowser, path), 1, a, b, c)
 
-	roster(t, decode[event](t, owner.withdraw(path, a), 200), b, c)
-	newA := decode[signup](t, owner.join(path, "Ada"), 201).check(t, "Ada", 2)
-	reject(t, owner.withdraw(path, a), 404)
-	roster(t, get(t, owner, path), b, c, newA)
-	roster(t, decode[event](t, owner.withdraw(path, c), 200), b, newA)
-	roster(t, decode[event](t, owner.withdraw(path, b), 200), newA)
-	roster(t, get(t, owner, path), newA)
+	roster(t, decode[event](t, guestBrowser.withdraw(path, a), 200), 1, b, c)
+	newA := decode[signup](t, guestBrowser.join(path, "Ada"), 201).check(t, "Ada", 2)
+	reject(t, guestBrowser.withdraw(path, a), 404)
+	roster(t, get(t, guestBrowser, path), 1, b, c, newA)
+	roster(t, decode[event](t, guestBrowser.withdraw(path, c), 200), 1, b, newA)
+	roster(t, decode[event](t, guestBrowser.withdraw(path, b), 200), 1, newA)
+	roster(t, get(t, guestBrowser, path), 1, newA)
 }
 
 func TestBrowserOwnershipAndEventScopedEmail(t *testing.T) {
 	_, owner := setup(t)
 	path := owner.create(t)
-	original := owner.cookie.Value
-	res := owner.request("POST", path+"/registrations", `{"name":" Ada ","email":"  ADA@Example.COM "}`)
+	guestBrowser := owner.newGuest(t, path)
+	original := guestBrowser.cookie.Value
+	res := guestBrowser.request("POST", path+"/registrations", `{"name":" Ada ","email":"  ADA@Example.COM "}`)
 	if len(res.Cookies()) != 1 || res.Cookies()[0].Value != original || res.Cookies()[0].MaxAge <= 0 {
 		t.Fatal("signup did not renew the existing browser's cancellation access")
 	}
 	ada := decode[signup](t, res, 201).check(t, "Ada", 0)
 	other := &browser{handler: owner.handler}
 	reject(t, other.join(path, "Bea"), 403)
-	roster(t, get(t, other, path), guest{"name": "Ada"})
+	roster(t, get(t, other, path), 1, guest{"name": "Ada"})
 	reject(t, other.join(path, "Ada"), 409)
 	reject(t, other.withdraw(path, ada), 404)
-	roster(t, get(t, other, path), guest{"name": "Ada"})
+	roster(t, get(t, other, path), 1, guest{"name": "Ada"})
 
 	second := owner.create(t)
-	alsoAda := decode[signup](t, owner.join(second, "Ada"), 201).check(t, "Ada", 0)
-	reject(t, owner.withdraw(second, ada), 404)
-	roster(t, get(t, owner, path), ada)
-	roster(t, get(t, owner, second), alsoAda)
+	get(t, guestBrowser, second)
+	alsoAda := decode[signup](t, guestBrowser.join(second, "Ada"), 201).check(t, "Ada", 0)
+	reject(t, guestBrowser.withdraw(second, ada), 404)
+	roster(t, get(t, guestBrowser, path), 1, ada)
+	roster(t, get(t, guestBrowser, second), 1, alsoAda)
 }
 
 func TestEventValidationAndCutoff(t *testing.T) {
@@ -131,24 +138,33 @@ func TestEventValidationAndCutoff(t *testing.T) {
 	}
 
 	path := owner.create(t)
-	reject(t, owner.request("POST", path+"/registrations", `{"name":"\u200b","email":"guest@example.org"}`), 400)
-	if get(t, owner, path).SeatsLeft != 1 {
+	guestBrowser := owner.newGuest(t, path)
+	reject(t, guestBrowser.request("POST", path+"/registrations", `{"name":"\u200b","email":"guest@example.org"}`), 400)
+	if get(t, guestBrowser, path).SeatsLeft != 1 {
 		t.Fatal("an invisible name took the last seat")
 	}
-	ada := decode[signup](t, owner.join(path, "Ada"), 201).check(t, "Ada", 0)
+	ada := decode[signup](t, guestBrowser.join(path, "Ada"), 201).check(t, "Ada", 0)
 	_, err := db.Exec(t.Context(), `UPDATE events SET starts_at = clock_timestamp() - interval '1 hour' WHERE id = $1`, strings.TrimPrefix(path, "/api/events/"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !get(t, owner, path).Closed {
+	started := get(t, guestBrowser, path)
+	if !started.Closed {
 		t.Fatal("started event still accepts registrations")
 	}
-	reject(t, owner.join(path, "Bea"), 409)
-	reject(t, owner.withdraw(path, ada), 409)
-	roster(t, get(t, owner, path), ada)
+	reject(t, guestBrowser.join(path, "Bea"), 409)
+	reject(t, guestBrowser.withdraw(path, ada), 409)
+	reject(t, owner.setStatus(started, "paused"), 409)
+	roster(t, get(t, guestBrowser, path), 1, ada)
 }
 
 func setup(t *testing.T) (*pgxpool.Pool, *browser) {
+	t.Helper()
+	db := database(t)
+	return db, bootstrapOwner(t, db)
+}
+
+func database(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	dsn, set := os.LookupEnv("TEST_DATABASE_URL")
 	if !set {
@@ -181,7 +197,7 @@ func setup(t *testing.T) (*pgxpool.Pool, *browser) {
 	if err := seats.Migrate(t.Context(), db); err != nil {
 		t.Fatal(err)
 	}
-	return db, &browser{handler: seats.NewHandler(db, false, "test")}
+	return db
 }
 
 type browser struct {
@@ -218,15 +234,22 @@ func (b *browser) create(t *testing.T) string {
 	start := time.Now().UTC().Add(time.Hour).Truncate(time.Second)
 	body := fmt.Sprintf(`{"title":" Art ","startsAt":%q,"capacity":1}`, start.Format(time.RFC3339))
 	e := decode[event](t, b.request("POST", "/api/events", body), 201)
-	if e.ID == "" || e.Title != "Art" || !e.StartsAt.Equal(start) || e.Closed || e.Capacity != 1 || e.SeatsLeft != 1 || !reflect.DeepEqual(e.Attendees, []guest{}) || !reflect.DeepEqual(e.Waitlist, []guest{}) {
+	if e.ID == "" || e.Title != "Art" || !e.StartsAt.Equal(start) || e.Status != "open" || e.Revision != 1 || e.Version != 1 || e.Closed {
 		t.Fatalf("unexpected new event: %+v", e)
 	}
-	path := "/api/events/" + e.ID
-	get(t, b, path)
-	if b.cookie == nil || !b.cookie.HttpOnly || b.cookie.Path != "/" || b.cookie.Domain != "" || b.cookie.SameSite != http.SameSiteLaxMode {
-		t.Fatal("expected host-only HttpOnly SameSite=Lax session at /")
+	roster(t, e, 1)
+	return "/api/events/" + e.ID
+}
+
+func (b *browser) newGuest(t *testing.T, path string) *browser {
+	t.Helper()
+	guestBrowser := &browser{handler: b.handler}
+	// A public read establishes the guest cookie before any signup.
+	get(t, guestBrowser, path)
+	if guestBrowser.cookie == nil || !guestBrowser.cookie.HttpOnly || guestBrowser.cookie.Path != "/" || guestBrowser.cookie.Domain != "" || guestBrowser.cookie.SameSite != http.SameSiteLaxMode {
+		t.Fatal("expected host-only HttpOnly SameSite=Lax guest session at /")
 	}
-	return path
+	return guestBrowser
 }
 
 func get(t *testing.T, b *browser, path string) event {
@@ -250,6 +273,8 @@ type event struct {
 	StartsAt            time.Time
 	Capacity, SeatsLeft int
 	Closed              bool
+	Status              string
+	Revision, Version   int
 	Attendees, Waitlist []guest
 }
 
@@ -261,7 +286,7 @@ type signup struct {
 
 type problem struct{ Error string }
 
-func decode[T event | signup | problem](t *testing.T, res *http.Response, status int) T {
+func decode[T any](t *testing.T, res *http.Response, status int) T {
 	t.Helper()
 	defer res.Body.Close()
 	if res.StatusCode != status {
@@ -300,12 +325,15 @@ func (s signup) check(t *testing.T, name string, position int) guest {
 	return guest{"name": name, "registrationId": s.RegistrationID}
 }
 
-func roster(t *testing.T, e event, confirmed guest, waiting ...guest) {
+// Guests are in acceptance order; only the first capacity entries have seats.
+func roster(t *testing.T, e event, capacity int, guests ...guest) {
 	t.Helper()
-	if waiting == nil {
-		waiting = []guest{}
+	if guests == nil {
+		guests = []guest{}
 	}
-	if e.Capacity != 1 || e.SeatsLeft != 0 || !reflect.DeepEqual(e.Attendees, []guest{confirmed}) || !reflect.DeepEqual(e.Waitlist, waiting) {
-		t.Fatalf("got %d seats left, attendees %v and waitlist %v; want full with %v and waitlist %v", e.SeatsLeft, e.Attendees, e.Waitlist, confirmed, waiting)
+	n := min(capacity, len(guests))
+	if e.Capacity != capacity || e.SeatsLeft != capacity-n || !reflect.DeepEqual(e.Attendees, guests[:n]) || !reflect.DeepEqual(e.Waitlist, guests[n:]) {
+		t.Fatalf("got capacity %d, %d seats left, attendees %v and waitlist %v; want capacity %d, %d seats left, attendees %v and waitlist %v",
+			e.Capacity, e.SeatsLeft, e.Attendees, e.Waitlist, capacity, capacity-n, guests[:n], guests[n:])
 	}
 }
