@@ -107,10 +107,12 @@ test('authenticated creation, guest profiles, live roster, promotion, draft pres
   // A busy event may keep invalidating a slow read. Show the conflict and
   // unlock the form before that read completes, then catch up with promotion.
   const rosterURL = `${baseURL}/api/events/${eventId}`
+  const captured = Promise.withResolvers()
   const releaseRead = Promise.withResolvers()
   await draft.route(rosterURL, async route => {
+    captured.resolve(route.fetch({ timeout: 5000 }))
     await releaseRead.promise
-    await route.continue()
+    await route.fulfill({ response: await captured.promise })
   }, { times: 1 })
   await draftEmail.fill('alex@example.test')
 
@@ -122,9 +124,12 @@ test('authenticated creation, guest profiles, live roster, promotion, draft pres
       draft.waitForRequest(rosterURL, { timeout: 5000 }),
       button(draft, 'Join waitlist').click(),
     ])
+    const before = await (await captured.promise).json()
+    assert.equal(before.attendees[0].name, 'Alex')
     await draft.getByRole('alert').filter({ hasText: /already registered/i }).waitFor({ timeout: 3000 })
     assert.equal(await draftEmail.isEnabled(), true)
     await draftEmail.fill('taylor@example.test')
+    await draft.getByRole('alert').waitFor({ state: 'hidden' })
     await cancel(first)
   } finally {
     releaseRead.resolve()
@@ -135,6 +140,9 @@ test('authenticated creation, guest profiles, live roster, promotion, draft pres
   assert.equal(secondNavigations, 0, 'promotion should not navigate or reload the guest page')
   assert.equal(await draftName.inputValue(), 'Taylor')
   assert.equal(await draftEmail.inputValue(), 'taylor@example.test')
+  await text(draft, 'Waitlist (0)').waitFor()
+  await text(draft, 'Alex').waitFor({ state: 'hidden' })
+  await text(draft, 'Sam').waitFor()
   await text(owner, 'Waitlist (0)').waitFor()
   await text(owner, 'Alex').waitFor({ state: 'hidden' })
   await text(owner, 'Sam').waitFor()

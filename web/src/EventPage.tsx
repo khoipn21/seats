@@ -44,7 +44,7 @@ export function EventPage() {
   const [id] = useState(eventId)
   const [snapshot, setSnapshot] = useState<Snapshot>()
   const [unavailable, setUnavailable] = useState('')
-  const [error, setError] = useState('')
+  const [error, setError] = useState<{ message: string; clearOnInput: boolean }>()
   const [pending, setPending] = useState<'signup' | 'withdraw'>()
   const [editing, setEditing] = useState(false)
   const [canceling, setCanceling] = useState<string>()
@@ -100,7 +100,7 @@ export function EventPage() {
   async function save(change: { name: string; email: string } | { id: string }) {
     if (pending) return
     setPending('id' in change ? 'withdraw' : 'signup')
-    setError('')
+    setError(undefined)
     setNotice('')
     try {
       const next = 'id' in change
@@ -117,7 +117,8 @@ export function EventPage() {
         refresh()
         if (err.status === 0 || err.status >= 500) message += ' Check the guest list before trying again.'
       }
-      setError(message)
+      const clearOnInput = 'email' in change && err instanceof RequestError && (err.status === 400 || err.status === 409)
+      setError({ message, clearOnInput })
     } finally {
       setCanceling(undefined)
       setPending(undefined)
@@ -171,7 +172,7 @@ export function EventPage() {
                   {!event.closed && !adding && (
                     <button className="text-action" disabled={busy} aria-expanded={cancelId === id}
                       aria-describedby={`guest-${id}`}
-                      onClick={() => { setCanceling(cancelId === id ? undefined : id); setError(''); setNotice('') }}>
+                      onClick={() => { setCanceling(cancelId === id ? undefined : id); setError(undefined); setNotice('') }}>
                       {cancelId === id ? 'Keep place' : position ? 'Leave waitlist' : 'Cancel reservation'}
                     </button>
                   )}
@@ -195,12 +196,15 @@ export function EventPage() {
         </div>
         {!event.closed && owned.length > 0 && !cancelId && (!paused || adding) && (
           <button className="additional" disabled={busy} aria-expanded={adding}
-            onClick={() => { setEditing(!adding); setError(''); setNotice('') }}>
+            onClick={() => { setEditing(!adding); setError(undefined); setNotice('') }}>
             {adding ? 'Close signup form' : 'Sign up another guest'}
           </button>
         )}
         {showForm && (
-          <form className="guest-signup" onSubmit={join} onInput={() => setEditing(true)} aria-busy={busy}>
+          <form className="guest-signup" onSubmit={join} aria-busy={busy} onInput={() => {
+            setEditing(true)
+            if (error?.clearOnInput) setError(undefined)
+          }}>
             <fieldset disabled={busy}>
               <label>Name<input name="name" required autoComplete={adding ? 'off' : 'name'} autoFocus={adding} pattern=".*\S.*" title="Enter a name." /></label>
               <label>Email<input type="email" name="email" required autoComplete={adding ? 'off' : 'email'} /></label>
@@ -215,7 +219,7 @@ export function EventPage() {
             {full && !paused && <p className="note">If a seat opens up, it goes to the first person on the waitlist.</p>}
           </form>
         )}
-        {!event.closed && error && <p role="alert">{error}</p>}
+        {!event.closed && error && <p role="alert">{error.message}</p>}
         <div className="rosters">
           <Roster guests={event.attendees} />
           <Roster guests={event.waitlist} waiting />
