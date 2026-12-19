@@ -2,7 +2,7 @@
 
 Organizers share a signup link. Guests reserve a seat or join a numbered waitlist without an account. When someone cancels, the next guest sees their promotion on the open page.
 
-[Live demo](https://seats.khoipn.com/e/demo) · [Run locally](#run-locally) · [Source code](https://github.com/khoipn21/seats) · [Test results](#what-i-tested-and-why) · [AI usage](#ai-usage)
+[Live demo](https://seats.khoipn.com/e/demo) · [Event with a custom thumbnail](https://seats.khoipn.com/e/DOYOTCDRJZXMTSXGYGTF7TSRR2) · [Run locally](#run-locally) · [Source code](https://github.com/khoipn21/seats) · [Test results](#what-i-tested-and-why) · [AI usage](#ai-usage)
 
 ## Part 1: Written answers
 
@@ -26,7 +26,7 @@ Before accepting a change, I ask what could still be broken even if the proposed
 
 ## Part 2: Seats
 
-**Time spent:** About two hours of active work, including research, implementation, testing, deployment and the organizer workflow.
+**Time spent:** About two hours of active work on the original submission, including research, implementation, testing, deployment and the organizer workflow. I added rich descriptions and custom thumbnails after the assessment build.
 
 ### Run locally
 
@@ -48,7 +48,9 @@ Two ordinary tabs share an HttpOnly cookie. **Sign up another guest** lets one b
 
 ### Host an event
 
-The [hosted organizer dashboard](https://seats.khoipn.com/organizer) requires a private invitation from the site owner. There's no public organizer signup or default password. To test creation **without an invitation**, create the owner on your local installation once from Bash. Choose a password of 12–72 bytes; this reads it without showing it or putting it in shell history.
+**Hosted review:** Sign in to the [organizer dashboard](https://seats.khoipn.com/organizer) as `studio_host` with the password shared separately. This organizer can manage its own events, including Botanical Sun Prints. It can't invite others or edit the original shared demo. Use fictional details: everyone with this login can see saved events.
+
+**Local setup:** There’s no default password or public organizer signup. To test event creation without a private invitation, create the local site owner once from Bash. Choose a password of 12–72 bytes; this reads it without showing it or putting it in shell history.
 
 ```bash
 IFS= read -rsp 'Local owner password: ' password; echo
@@ -61,6 +63,15 @@ Sign in as `studio` at [Organizer sign in](http://localhost:8080/organizer). The
 - **My events → New event** asks for a title, a future date and time, and capacity. **Copy link** shares the guest page, where anyone with the link can see event details, seats left, confirmed guests and the numbered waitlist.
 - Open an event to edit details, pause or reopen signups, or cancel the event permanently. Pausing still allows withdrawals and promotion. Cancellation keeps a read-only roster.
 - **Invitations** is for the site owner. Create and copy a one-use link, then share it privately. It expires in seven days. Revoking access disables a pending link or signs the organizer out and prevents future sign-in. Each organizer, including the site owner, manages only their own events.
+
+### Customize an event
+
+In **New event** or **Edit details**, both of these fields are optional:
+
+- **Event thumbnail:** Choose a JPEG, PNG or WebP up to 5 MiB, 20 megapixels and 8,192 pixels per side. Preview the square crop before saving, choose a different file to replace it, or use **Remove thumbnail** to restore the chair illustration. Put essential information in the description, not just in the picture.
+- **Description:** Format up to 5,000 characters with bold, italic, underline, bullets or a numbered list. Clear the editor and save to remove the description.
+
+The image and description publish with the rest of the event. Guests with the page open see saved changes without refreshing or losing a signup in progress.
 
 ### Assumptions
 
@@ -77,13 +88,15 @@ Sign in as `studio` at [Organizer sign in](http://localhost:8080/organizer). The
 
 **Two services.** Go serves the React and TypeScript client and the API from one origin. That keeps a local run to the app and PostgreSQL. A message queue would delay the booking answer without resolving who gets the last seat.
 
+**Event content.** The rich-text editor saves a structured document. The server accepts only supported formatting, and React renders the text without inserting arbitrary HTML. For thumbnails, Go checks the image before decoding, honors JPEG orientation and re-encodes a JPEG up to 1,440 pixels on the longest edge, without the original metadata. The upload finishes before the event transaction takes its lock. If an edit fails, the previous image stays attached. Only the currently attached image is served through the event link.
+
 ### Limitations and next steps
 
 I'd start with rate limits on public signups and a verified way to recover a booking after losing the browser cookie. There are no email notifications; adding them would require deciding how long to retain contact details. For larger events, I'd paginate the roster rather than fetch it all on each change. Running multiple Go instances would also need shared change notifications, while PostgreSQL would still decide seat allocation.
 
 ### What I tested and why
 
-The [PostgreSQL integration tests](internal/seats/integration_test.go) check what competing guests are told, not just the final headcount: a correct count alone wouldn’t catch two confirmations. They also cover ownership, invitations, cancellation retries, FIFO order, capacity, and competing organizer and guest changes.
+The [PostgreSQL integration tests](internal/seats/integration_test.go) check what competing guests are told, not just the final headcount: a correct count alone wouldn’t catch two confirmations. They also cover ownership, invitations, cancellation retries, FIFO order, capacity, and competing organizer and guest changes. The [event content tests](internal/seats/content_test.go) cover malformed images, unsupported formatting, stale edits, removal and cross-organizer access.
 
 In a separate local check, 64 simultaneous signups for 8 seats produced 8 confirmations and 56 waitlist entries. When 8 cancellations raced 8 new arrivals, the first 8 people already waiting got the seats. Of 16 concurrent submissions for the same email, only one succeeded.
 
@@ -93,7 +106,7 @@ To run the integration tests with Go 1.26, export `TEST_DATABASE_URL` pointing t
 go test -race ./...
 ```
 
-The [Chrome tests](web/test/booking.test.mjs) cover what a database assertion can't: what a guest actually sees after submitting a stale form, getting promoted or reconnecting, and whether a host loses an unsaved edit. Use a local test installation with Chrome, Node 22.22+ and a local organizer. The tests create event data. For the `studio` account above, run from the repository root in Bash:
+The [Chrome tests](web/test/booking.test.mjs) check what guests actually see after a stale submission, promotion, reconnection or a live content edit, and whether a host loses an unsaved edit. Use a local test installation with Chrome, Node 22.22+ and a local organizer. The tests create event data. For the `studio` account above, run from the repository root in Bash:
 
 ```bash
 npm --prefix web ci
@@ -109,6 +122,18 @@ I used AI coding agents to draft the UI, API, tests and documentation. Three pla
 - **Database privileges.** The first draft used the database bootstrap user as the application login. That gave the web app superuser access it didn't need. I separated the roles and checked `pg_roles` on a fresh database: the app could neither act as a superuser nor create databases or roles.
 - **A misleading browser test.** The generated test refreshed the waiting guest's page after cancellation, hiding the fact that the open page stayed stale. I asked for real-time updates and a test that left the page alone. The waiting browser now shows **Seat confirmed** without navigation, including after a connection interruption.
 - **Lost cancellation access.** The first version assumed the browser would finish setting its cookie before a second tab opened. In Chrome, delaying the first response until the second tab had booked a seat let the late cookie overwrite the one needed to cancel. I changed [initial session setup](web/src/api.ts) to serialize the first reads with Web Locks where supported. Repeating the delayed-response test produced one initial cookie and preserved cancellation after reload.
+
+### Thumbnail storage
+
+**Local development and CI** store thumbnails in the existing PostgreSQL volume. No Cloudflare account is required. **Production** uses a private Cloudflare R2 bucket. The [Worker](deploy/thumbnails/worker.js) has access only to that bucket; its bearer token stays on the server. Guests and organizers never need Cloudflare credentials.
+
+To deploy your own storage:
+
+1. Sign in to your Cloudflare account with Wrangler and create a private bucket with `wrangler r2 bucket create seats-thumbnails`. If you choose a different name, update the [bucket binding](deploy/thumbnails/wrangler.jsonc).
+2. Generate a random 32-byte token as 64 lowercase hexadecimal characters. Store it as `R2_WORKER_TOKEN` in a private file outside the repository, then run `wrangler deploy --config deploy/thumbnails/wrangler.jsonc --secrets-file /path/to/worker.env --no-bundle`. Keep the bucket's public access disabled.
+3. Set `R2_WORKER_URL` to the deployed HTTPS origin and `R2_WORKER_TOKEN` to the same secret in the host-only environment. Deploy the app, save a thumbnail, then open its guest link in a separate browser. For local R2 testing, supply both variables to Compose using a separate test bucket and Worker.
+
+Changing storage backends does not copy existing images. Replaced or unclaimed uploads are queued for deletion. If storage is unavailable, cleanup retries later. A detached image is no longer served through its event link even while cleanup is pending.
 
 ### Deployment
 
